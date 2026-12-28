@@ -263,6 +263,7 @@
       checkbox.setAttribute('aria-label', 'Include ' + g.name + ' in this round');
       checkbox.addEventListener('change', function () {
         g.enabled = checkbox.checked;
+        if (checkbox.checked) g.notInLastSync = false;
         saveState();
         if (typeof renderQueue === 'function') renderQueue();
       });
@@ -275,7 +276,7 @@
       nameEl.textContent = g.name;
       var metaEl = document.createElement('div');
       metaEl.className = 'queue-meta';
-      metaEl.textContent = 'facebook.com/groups/' + g.fbId;
+      metaEl.textContent = 'facebook.com/groups/' + g.fbId + (g.notInLastSync ? ' · Not in last import' : '');
       grow.appendChild(nameEl);
       grow.appendChild(metaEl);
       row.appendChild(grow);
@@ -324,7 +325,8 @@
       name: name,
       fbId: parsed.fbId,
       url: U.buildGroupUrl(parsed.fbId),
-      enabled: true
+      enabled: true,
+      notInLastSync: false
     };
     state.groups.push(group);
     var savedGroup = saveState();
@@ -1132,6 +1134,182 @@
       }
     });
   }
+
+  /* ---- Facebook page sync (import all joined groups) ---- */
+  var pageOpenFbBtnEl = document.getElementById('page-open-fb-btn');
+  var pageCopyBookmarkletBtnEl = document.getElementById('page-copy-bookmarklet-btn');
+  var pagePasteBoxEl = document.getElementById('page-paste-box');
+  var pageImportBtnEl = document.getElementById('page-import-btn');
+  var pageImportResultEl = document.getElementById('page-import-result');
+  var pageLastSyncEl = document.getElementById('page-last-sync');
+  var pendingPageNonce = null;
+  var lastPastedHtml = '';
+  var lastPastedText = '';
+
+  function savePendingNonce() {
+    pendingPageNonce = { nonce: U.createUid(), expiresAt: Date.now() + 30 * 60000 };
+    try { window.sessionStorage.setItem('fgp-page-sync-nonce', JSON.stringify(pendingPageNonce)); } catch (e) { /* in-memory mirror still applies */ }
+    return pendingPageNonce.nonce;
+  }
+
+  function clearPendingNonce() {
+    pendingPageNonce = null;
+    try { window.sessionStorage.removeItem('fgp-page-sync-nonce'); } catch (e) { /* ignore */ }
+  }
+
+  function loadPendingNonce() {
+    if (pendingPageNonce && pendingPageNonce.expiresAt > Date.now()) return pendingPageNonce;
+    try {
+      var raw = window.sessionStorage.getItem('fgp-page-sync-nonce');
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.nonce && parsed.expiresAt > Date.now()) {
+        pendingPageNonce = parsed;
+        return parsed;
+      }
+    } catch (e) { /* fall through to clear */ }
+    clearPendingNonce();
+    return null;
+  }
+
+  function setPageResult(text) {
+    if (pageImportResultEl) pageImportResultEl.textContent = text || '';
+  }
+
+  function renderPageSyncStatus() {
+    if (!pageLastSyncEl) return;
+    pageLastSyncEl.textContent = state.pageLastSyncAt
+      ? ('Last imported: ' + formatRecordTime(state.pageLastSyncAt))
+      : 'Last imported: never';
+  }
+
+  function importPageGroups(imported) {
+    var merged = U.mergeImportedGroups(state.groups, imported, U.createUid);
+    state.groups = merged.groups;
+    state.pageLastSyncAt = new Date().toISOString();
+    var savedImport = saveState();
+    renderGroups();
+    renderQueue();
+    renderPageSyncStatus();
+    var result = merged.found + ' groups found on Facebook page · ' + merged.added + ' new · ' + merged.missing + ' not in this import.';
+    if (!savedImport) result += ' Could not save on this device.';
+    setPageResult(result);
+    if (savedImport) showToast(result);
+  }
+
+  var PAGE_SYNC_BOOKMARKLET_SOURCE = [
+    '(function(){',
+    'var seen={},order=[],rounds=0,stable=0,last=-1;',
+    'function collect(){',
+    'var anchors=document.querySelectorAll("a[href*=\\"/groups/\\"]");',
+    'for(var i=0;i<anchors.length;i++){',
+    'var a=anchors[i],href=a.href||a.getAttribute("href")||"",m=href.match(/\\/groups\\/([^\\/?#]+)/);',
+    'if(!m)continue;',
+    'var fbId=m[1];try{fbId=decodeURIComponent(fbId);}catch(e){}',
+    'if(/^(joins|feed|search|discover|create)$/.test(fbId)||seen[fbId])continue;',
+    'var name=(a.textContent||a.getAttribute("aria-label")||"").trim().replace(/\\s+/g," ");',
+    'if(!name&&a.parentElement){var t=(a.parentElement.innerText||"").split("\\n")[0].trim();if(t&&t.length<120)name=t;}',
+    'if(!name)name=fbId;',
+    'seen[fbId]={fbId:fbId,name:name,url:"https://www.facebook.com/groups/"+fbId+"/"};',
+    'order.push(seen[fbId]);',
+    '}',
+    '}',
+    'function fbNonce(){var m=location.hash.match(/fgp-sync=([A-Za-z0-9_-]+)/);return m?m[1]:"";}',
+    'function fallbackCopy(text){var ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");}catch(e){}ta.remove();}',
+    'function send(){',
+    'var payload={type:"fgp-groups-import",version:1,nonce:fbNonce(),groups:order};',
+    'var text=JSON.stringify(payload),how="copied";',
+    'if(window.opener&&!window.opener.closed){try{window.opener.postMessage(payload,"*");how="sent to the app tab";}catch(e){}}',
+    'if(how==="copied"){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).catch(function(){fallbackCopy(text);});}else{fallbackCopy(text);}}',
+    'alert("Found "+order.length+" groups — "+how+". Switch back to Group Poster.");',
+    '}',
+    'function step(){collect();if(order.length===last){stable++;}else{stable=0;}last=order.length;rounds++;if(stable>=3||rounds>=40){send();return;}window.scrollBy(0,Math.floor(window.innerHeight*0.9));setTimeout(step,450);}',
+    'step();',
+    '})();'
+  ].join('\n');
+
+  function bookmarkletCode() {
+    return 'javascript:' + encodeURIComponent(PAGE_SYNC_BOOKMARKLET_SOURCE);
+  }
+
+  if (pageOpenFbBtnEl) {
+    pageOpenFbBtnEl.addEventListener('click', function () {
+      var nonce = savePendingNonce();
+      window.open('https://www.facebook.com/groups/joins/#fgp-sync=' + nonce, '_blank');
+      setPageResult('Opened Your Groups — tap the sync bookmarklet there, then come back to this tab.');
+    });
+  }
+
+  if (pageCopyBookmarkletBtnEl) {
+    pageCopyBookmarkletBtnEl.addEventListener('click', function () {
+      var code = bookmarkletCode();
+      function okToast() { showToast('Bookmarklet code copied — create a bookmark and paste it as the bookmark URL (see steps).'); }
+      function failToast() { showToast('Could not copy the bookmarklet code automatically — your browser blocked it. Manual adding still works.'); }
+      function useFallback() { if (fallbackTextareaCopy(code)) okToast(); else failToast(); }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(code).then(okToast).catch(useFallback);
+      } else {
+        useFallback();
+      }
+    });
+  }
+
+  window.addEventListener('message', function (event) {
+    var origin = event.origin || '';
+    if (['https://www.facebook.com', 'https://m.facebook.com', 'https://web.facebook.com'].indexOf(origin) === -1) return;
+    var data = event.data;
+    if (!data || typeof data !== 'object' || data.type !== 'fgp-groups-import' || data.version !== 1 || !Array.isArray(data.groups)) return;
+    var pending = loadPendingNonce();
+    if (!pending || data.nonce !== pending.nonce) return;
+    clearPendingNonce();
+    importPageGroups(data.groups);
+  });
+
+  if (pagePasteBoxEl) {
+    pagePasteBoxEl.addEventListener('paste', function (ev) {
+      var cd = ev.clipboardData;
+      if (!cd) return;
+      try { lastPastedHtml = cd.getData('text/html') || ''; } catch (e) { lastPastedHtml = ''; }
+      try { lastPastedText = cd.getData('text/plain') || ''; } catch (e) { lastPastedText = ''; }
+    });
+  }
+
+  function parsePastedHtmlGroups(html) {
+    var out = [];
+    var seen = {};
+    try {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var anchors = doc.querySelectorAll('a[href]');
+      anchors.forEach(function (a) {
+        var parsed = U.parseGroupRef(a.getAttribute('href') || '');
+        if (!parsed) return;
+        var fbId = parsed.fbId;
+        if (U.isReservedGroupId(fbId) || seen[fbId]) return;
+        seen[fbId] = true;
+        var name = (a.textContent || '').trim().replace(/\s+/g, ' ');
+        out.push({ fbId: fbId, name: name || fbId });
+      });
+    } catch (e) {
+      return [];
+    }
+    return out;
+  }
+
+  if (pageImportBtnEl) {
+    pageImportBtnEl.addEventListener('click', function () {
+      var boxText = pagePasteBoxEl ? (pagePasteBoxEl.textContent || '') : '';
+      var text = lastPastedText || boxText;
+      var imported = U.extractGroupsFromJson(text);
+      if (!imported && lastPastedHtml) imported = parsePastedHtmlGroups(lastPastedHtml);
+      if (!imported || !imported.length) imported = U.extractGroupsFromText(text);
+      if (!imported || !imported.length) {
+        setPageResult('No group links found in that paste. Run the bookmarklet on Your Groups, or paste the copied JSON/links here.');
+        return;
+      }
+      importPageGroups(imported);
+    });
+  }
+
+  renderPageSyncStatus();
 
   renderQueue();
 })();

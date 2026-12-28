@@ -82,6 +82,29 @@
         <p class="hint">Meta note: the API only returns groups created by the connecting app, so a sync may honestly return 0 of your joined groups. Manual adding below always works.</p>
       </details>
     </div>
+    <div class="page-sync-card">
+      <h3 class="fb-card-title">Import all my groups from Facebook page</h3>
+      <p id="page-last-sync" class="hint">Last imported: never</p>
+      <ol class="page-sync-steps">
+        <li>Tap <strong>Open Your Groups</strong> (you stay logged into Facebook in that tab).</li>
+        <li>On that page, tap your <strong>sync bookmarklet</strong> once and wait for its confirmation.</li>
+        <li>Come back to this tab — imported groups appear ticked below.</li>
+      </ol>
+      <div class="fb-actions">
+        <button type="button" id="page-open-fb-btn" class="btn btn-primary">Open Your Groups page</button>
+        <button type="button" id="page-copy-bookmarklet-btn" class="btn btn-secondary">Copy bookmarklet code</button>
+      </div>
+      <details id="page-sync-help">
+        <summary>Install the sync bookmarklet (one time)</summary>
+        <p><strong>Desktop Chrome:</strong> tap Copy bookmarklet code above → bookmark any page (Ctrl+D) → edit the bookmark → replace its URL with the copied code → Done. Then open Your Groups and tap the bookmark.</p>
+        <p><strong>iPhone Safari:</strong> tap Copy bookmarklet code → Share → Add Bookmark → edit the bookmark → replace its URL with the copied code. Then open facebook.com/groups/joins in Safari and tap the bookmark.</p>
+      </details>
+      <label for="page-paste-box">Paste bookmarklet JSON, page HTML, or group links</label>
+      <div id="page-paste-box" class="paste-box" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Paste here (after using the bookmarklet, or copy the Your Groups page and paste)"></div>
+      <button type="button" id="page-import-btn" class="btn btn-secondary">Import pasted groups</button>
+      <p id="page-import-result" class="fb-result" aria-live="polite"></p>
+    </div>
+
     <p class="hint">Add each group by pasting its Facebook group link (or its group id). Tick the groups to include in this round.</p>
 
     <label for="group-name">Group name <span class="optional">(optional)</span></label>
