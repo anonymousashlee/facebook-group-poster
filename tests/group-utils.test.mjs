@@ -157,3 +157,9 @@ test('hasGrantedScope handles string, array and null', () => {
   assert.equal(U.hasGrantedScope(['email'], 'email'), true);
   assert.equal(U.hasGrantedScope(null, 'email'), false);
 });
+test('facebook defaults on empty state (Task 2 regression pin)', () => {
+  const s = U.normalizeState({});
+  assert.equal(s.fbAutoSync, true);
+  assert.equal(s.fbLastSyncAt, '');
+  assert.equal(s.fbAppId, '');
+});

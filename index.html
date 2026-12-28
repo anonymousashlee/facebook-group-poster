@@ -48,6 +48,40 @@
 
   <section id="panel-groups" class="panel" aria-labelledby="groups-heading" hidden>
     <h2 id="groups-heading">Your groups</h2>
+
+    <div class="fb-card">
+      <h3 class="fb-card-title">Connect Facebook</h3>
+      <p id="fb-status" class="fb-status">Not connected</p>
+
+      <label for="fb-app-id">Facebook App ID</label>
+      <input id="fb-app-id" type="text" inputmode="numeric" autocomplete="off" placeholder="Paste the App ID from developers.facebook.com">
+      <button type="button" id="fb-save-app-id" class="btn btn-secondary">Save App ID</button>
+
+      <div class="fb-actions">
+        <button type="button" id="fb-connect-btn" class="btn btn-primary">Connect Facebook</button>
+        <button type="button" id="fb-disconnect-btn" class="btn btn-ghost" hidden>Disconnect</button>
+        <button type="button" id="fb-sync-btn" class="btn btn-secondary" disabled>Sync groups now</button>
+      </div>
+
+      <label class="fb-autosync-label" for="fb-autosync"><input id="fb-autosync" type="checkbox" checked> Auto-sync when connected</label>
+      <p id="fb-last-sync" class="hint">Last synced: never</p>
+      <p id="fb-sync-result" class="fb-result" aria-live="polite"></p>
+
+      <details id="fb-setup-help">
+        <summary>Setup: create your free Meta app (one time)</summary>
+        <ol>
+          <li>Go to <strong>developers.facebook.com</strong> → My Apps → Create App (login with your own Facebook account).</li>
+          <li>Add the <strong>Facebook Login</strong> product, then set <strong>Valid OAuth Redirect URIs</strong> to exactly these, one per line:</li>
+        </ol>
+        <p><code>https://anonymousashlee.github.io/facebook-group-poster/</code></p>
+        <p><code>http://localhost:8000/</code></p>
+        <ol start="3">
+          <li>Copy the <strong>App ID</strong> from the app dashboard, paste it above, tap Save App ID, then Connect Facebook.</li>
+        </ol>
+        <p class="hint">The App ID is not a secret and is stored only in this browser. Never paste your App Secret anywhere — this app doesn't use one. Login happens in Facebook's own dialog; this app never sees your password.</p>
+        <p class="hint">Meta note: the API only returns groups created by the connecting app, so a sync may honestly return 0 of your joined groups. Manual adding below always works.</p>
+      </details>
+    </div>
     <p class="hint">Add each group by pasting its Facebook group link (or its group id). Tick the groups to include in this round.</p>
 
     <label for="group-name">Group name <span class="optional">(optional)</span></label>

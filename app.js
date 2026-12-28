@@ -646,5 +646,335 @@
     });
   }
 
+  /* ---- Facebook Login + group sync ---- */
+  var FB_GROUP_SCOPE = 'groups_access_member_info';
+  var FB_SDK_VERSION = 'v27.0';
+  var FB_SESSION_KEY = 'fgp-fb-session-v1';
+  var fbSession = null;
+  var fbSdkReady = false;
+  var fbSdkPromise = null;
+
+  var fbAppIdEl = document.getElementById('fb-app-id');
+  var fbSaveAppIdBtnEl = document.getElementById('fb-save-app-id');
+  var fbConnectBtnEl = document.getElementById('fb-connect-btn');
+  var fbDisconnectBtnEl = document.getElementById('fb-disconnect-btn');
+  var fbSyncBtnEl = document.getElementById('fb-sync-btn');
+  var fbStatusEl = document.getElementById('fb-status');
+  var fbAutosyncEl = document.getElementById('fb-autosync');
+  var fbLastSyncEl = document.getElementById('fb-last-sync');
+  var fbSyncResultEl = document.getElementById('fb-sync-result');
+
+  function loadSession() {
+    try {
+      var raw = window.sessionStorage.getItem(FB_SESSION_KEY);
+      fbSession = raw ? JSON.parse(raw) : null;
+      if (fbSession && fbSession.expiresAt && Date.now() > fbSession.expiresAt) {
+        fbSession = null;
+        window.sessionStorage.removeItem(FB_SESSION_KEY);
+      }
+    } catch (e) { fbSession = null; }
+    return fbSession;
+  }
+
+  function saveSession(session) {
+    fbSession = session || null;
+    try {
+      if (session) window.sessionStorage.setItem(FB_SESSION_KEY, JSON.stringify(session));
+      else window.sessionStorage.removeItem(FB_SESSION_KEY);
+    } catch (e) { /* in-memory session still applies */ }
+  }
+
+  function sessionFromAuth(auth) {
+    if (!auth || !auth.accessToken) return null;
+    return {
+      accessToken: auth.accessToken,
+      userID: String(auth.userID || ''),
+      grantedScopes: String(auth.grantedScopes || ''),
+      name: (fbSession && fbSession.name) || '',
+      expiresAt: Date.now() + ((auth.expiresIn || 3600) * 1000)
+    };
+  }
+
+  function loadFacebookSdk() {
+    if (fbSdkReady && window.FB) return Promise.resolve();
+    if (fbSdkPromise) return fbSdkPromise;
+    var appId = (state.fbAppId || '').trim();
+    if (!appId) return Promise.reject(new Error('Missing App ID'));
+    fbSdkPromise = new Promise(function (resolve, reject) {
+      var settled = false;
+      var poll = null;
+      var timer = setTimeout(function () {
+        if (poll) clearInterval(poll);
+        fail('timed out');
+      }, 10000);
+      function fail(msg) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fbSdkPromise = null;
+        reject(new Error(msg));
+      }
+      function initSdk() {
+        try {
+          window.FB.init({ appId: appId, cookie: true, xfbml: false, version: FB_SDK_VERSION });
+        } catch (e) {
+          if (poll) clearInterval(poll);
+          fail('init failed');
+          return;
+        }
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (poll) clearInterval(poll);
+        fbSdkReady = true;
+        resolve();
+      }
+      if (window.FB && typeof window.FB.init === 'function') { initSdk(); return; }
+      window.fbAsyncInit = initSdk;
+      if (!document.getElementById('facebook-jssdk')) {
+        var js = document.createElement('script');
+        js.id = 'facebook-jssdk';
+        js.async = true;
+        js.src = 'https://connect.facebook.net/en_US/sdk.js';
+        js.onerror = function () { if (poll) clearInterval(poll); fail('script load failed'); };
+        var first = document.getElementsByTagName('script')[0];
+        first.parentNode.insertBefore(js, first);
+      }
+      poll = setInterval(function () {
+        if (window.FB && typeof window.FB.init === 'function' && !settled) initSdk();
+      }, 100);
+    });
+    return fbSdkPromise;
+  }
+
+  function fbGetLoginStatus() {
+    return new Promise(function (resolve) {
+      try { window.FB.getLoginStatus(function (r) { resolve(r || {}); }); }
+      catch (e) { resolve({ status: 'unknown' }); }
+    });
+  }
+
+  function fbLogin() {
+    return new Promise(function (resolve) {
+      try {
+        window.FB.login(function (r) { resolve(r || {}); }, { scope: 'public_profile,email,' + FB_GROUP_SCOPE });
+      } catch (e) { resolve({ status: 'unknown' }); }
+    });
+  }
+
+  function fbLogout() {
+    return new Promise(function (resolve) {
+      try { window.FB.logout(function () { resolve(); }); }
+      catch (e) { resolve(); }
+    });
+  }
+
+  function graphFetchUrl(url, accessToken) {
+    return fetch(url, { headers: { Authorization: 'Bearer ' + accessToken } }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        var fbErr = json && json.error;
+        if (!resp.ok || fbErr) {
+          var err = new Error((fbErr && (fbErr.message || fbErr.error_message)) || ('Facebook HTTP ' + resp.status));
+          err.fbCode = fbErr ? fbErr.code : 0;
+          err.fbMessage = err.message;
+          throw err;
+        }
+        return json;
+      });
+    });
+  }
+
+  function graphGet(path, accessToken) {
+    return graphFetchUrl('https://graph.facebook.com/' + FB_SDK_VERSION + path, accessToken);
+  }
+
+  function fetchAllFbGroups(accessToken) {
+    var all = [];
+    var pages = 0;
+    var firstUrl = 'https://graph.facebook.com/' + FB_SDK_VERSION + '/me/groups?fields=id,name,privacy&limit=100';
+    function nextPage(url) {
+      return graphFetchUrl(url, accessToken).then(function (json) {
+        if (Array.isArray(json.data)) all = all.concat(json.data);
+        pages++;
+        var next = json.paging && json.paging.next;
+        if (next && pages < 10) return nextPage(next);
+        return all;
+      });
+    }
+    return nextPage(firstUrl);
+  }
+
+  function setSyncResult(text) {
+    if (fbSyncResultEl) fbSyncResultEl.textContent = text || '';
+  }
+
+  function renderFbStatus() {
+    if (!fbStatusEl) return;
+    var connected = !!(fbSession && fbSession.accessToken);
+    fbStatusEl.textContent = connected
+      ? ('Connected' + (fbSession.name ? (' as ' + fbSession.name) : ''))
+      : 'Not connected';
+    if (fbDisconnectBtnEl) fbDisconnectBtnEl.hidden = !connected;
+    if (fbSyncBtnEl) fbSyncBtnEl.disabled = !connected;
+    if (fbConnectBtnEl) fbConnectBtnEl.disabled = connected;
+    if (fbLastSyncEl) {
+      fbLastSyncEl.textContent = state.fbLastSyncAt
+        ? ('Last synced: ' + formatRecordTime(state.fbLastSyncAt))
+        : 'Last synced: never';
+    }
+    if (fbAutosyncEl) fbAutosyncEl.checked = !!state.fbAutoSync;
+  }
+
+  function syncFacebookGroups(opts) {
+    var auto = !!(opts && opts.auto);
+    var session = fbSession || loadSession();
+    if (!session || !session.accessToken) {
+      setSyncResult('Connect Facebook first, then tap Sync now.');
+      return Promise.resolve(false);
+    }
+    if (fbSyncBtnEl) fbSyncBtnEl.disabled = true;
+    setSyncResult('Syncing groups from Facebook…');
+    return fetchAllFbGroups(session.accessToken).then(function (raw) {
+      var fetched = U.normalizeApiGroups(raw);
+      var merged = U.mergeSyncedGroups(state.groups, fetched, U.createUid);
+      state.groups = merged.groups;
+      state.fbLastSyncAt = new Date().toISOString();
+      var savedSync = saveState();
+      renderGroups();
+      renderQueue();
+      renderFbStatus();
+      var scopeNote = (session.grantedScopes && !U.hasGrantedScope(session.grantedScopes, FB_GROUP_SCOPE))
+        ? ' Groups permission was not granted.' : '';
+      var result;
+      if (merged.returned === 0) {
+        result = 'Facebook returned 0 groups. Meta only returns groups created by this app with this API, so your joined groups may not be listed — groups you added manually are untouched.';
+      } else {
+        result = merged.returned + ' groups returned · ' + merged.added + ' new · ' + merged.updated + ' updated.' + scopeNote;
+      }
+      if (!savedSync) result += ' Could not save on this device.';
+      setSyncResult(result);
+      if (!auto && savedSync) showToast(result);
+      if (fbSyncBtnEl) fbSyncBtnEl.disabled = false;
+      return true;
+    }).catch(function (err) {
+      if (fbSyncBtnEl) fbSyncBtnEl.disabled = false;
+      var code = err && err.fbCode;
+      if (code === 190) {
+        saveSession(null);
+        renderFbStatus();
+        setSyncResult('Facebook session expired — tap Connect Facebook again.');
+      } else if (code === 10) {
+        setSyncResult("Facebook did not grant the groups permission. You can grant it in Facebook's login dialog, but Meta only returns groups created by this app with this API.");
+      } else {
+        var msg = String((err && err.message) || 'Unknown error').slice(0, 180);
+        setSyncResult('Facebook sync failed: ' + msg);
+      }
+      return false;
+    });
+  }
+
+  if (fbSaveAppIdBtnEl) {
+    fbSaveAppIdBtnEl.addEventListener('click', function () {
+      var v = (fbAppIdEl && fbAppIdEl.value || '').trim();
+      if (!v) {
+        showToast('Paste your Facebook App ID first — see the setup steps below.');
+        if (fbAppIdEl) fbAppIdEl.focus();
+        return;
+      }
+      state.fbAppId = v;
+      if (saveState()) showToast('App ID saved on this device.');
+    });
+  }
+
+  if (fbAutosyncEl) {
+    fbAutosyncEl.addEventListener('change', function () {
+      state.fbAutoSync = !!fbAutosyncEl.checked;
+      saveState();
+    });
+  }
+
+  if (fbConnectBtnEl) {
+    fbConnectBtnEl.addEventListener('click', function () {
+      var appId = (fbAppIdEl && fbAppIdEl.value || '').trim();
+      if (!appId) {
+        showToast('Paste your Facebook App ID first — see the setup steps below.');
+        if (fbAppIdEl) fbAppIdEl.focus();
+        return;
+      }
+      state.fbAppId = appId;
+      saveState();
+      fbConnectBtnEl.disabled = true;
+      loadFacebookSdk().then(function () {
+        return fbLogin();
+      }).then(function (resp) {
+        fbConnectBtnEl.disabled = false;
+        if (resp && resp.status === 'connected' && resp.authResponse) {
+          var session = sessionFromAuth(resp.authResponse);
+          saveSession(session);
+          return graphGet('/me?fields=name', session.accessToken).then(function (me) {
+            if (me && me.name) { session.name = me.name; saveSession(session); }
+            renderFbStatus();
+            return syncFacebookGroups({});
+          }).catch(function () {
+            renderFbStatus();
+            return syncFacebookGroups({});
+          });
+        }
+        renderFbStatus();
+        showToast('Facebook login was not completed.');
+        return null;
+      }).catch(function () {
+        fbConnectBtnEl.disabled = false;
+        showToast('Could not load Facebook login (script blocked or network down). Manual group adding still works.');
+      });
+    });
+  }
+
+  if (fbDisconnectBtnEl) {
+    fbDisconnectBtnEl.addEventListener('click', function () {
+      function done() {
+        saveSession(null);
+        renderFbStatus();
+        setSyncResult('');
+        showToast('Disconnected from Facebook in this app. To revoke the app entirely, use Facebook Settings > Apps and websites.');
+      }
+      if (window.FB && fbSdkReady) fbLogout().then(done);
+      else done();
+    });
+  }
+
+  if (fbSyncBtnEl) {
+    fbSyncBtnEl.addEventListener('click', function () { syncFacebookGroups({}); });
+  }
+
+  loadSession();
+  if (fbAppIdEl) fbAppIdEl.value = state.fbAppId || '';
+  renderFbStatus();
+
+  if (state.fbAppId) {
+    loadFacebookSdk().then(function () {
+      return fbGetLoginStatus();
+    }).then(function (resp) {
+      if (resp && resp.status === 'connected' && resp.authResponse) {
+        var session = sessionFromAuth(resp.authResponse);
+        saveSession(session);
+        return graphGet('/me?fields=name', session.accessToken).then(function (me) {
+          if (me && me.name) { session.name = me.name; saveSession(session); }
+          renderFbStatus();
+          if (state.fbAutoSync) return syncFacebookGroups({ auto: true });
+          return null;
+        }).catch(function () {
+          renderFbStatus();
+          if (state.fbAutoSync) return syncFacebookGroups({ auto: true });
+          return null;
+        });
+      }
+      renderFbStatus();
+      return null;
+    }).catch(function () {
+      if (fbStatusEl && !fbSession) fbStatusEl.textContent = 'Not connected (could not check Facebook login)';
+    });
+  }
+
   renderQueue();
 })();
