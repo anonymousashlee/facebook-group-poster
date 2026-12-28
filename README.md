@@ -29,8 +29,9 @@ On a first visit, a welcome panel at the top of the page offers
 **Login with Facebook** first (if no App ID is saved yet, it takes you
 to the App-ID setup in the Groups tab), **Connect to Facebook (log in
 on facebook.com)** — which opens facebook.com in a new tab so you type
-your ID/password on Facebook itself, then come back and import your
-groups from the Facebook page — or **Continue manually**. The
+your ID/password on Facebook itself, or connects through Facebook's
+own login dialog when a valid App ID is saved — then come back and
+import your groups from the Facebook page — or **Continue manually**. The
 panel is only an option, never a wall: it disappears once you dismiss
 it or connect, and you can connect anytime later via the Connect
 Facebook card in the Groups tab.

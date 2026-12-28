@@ -152,6 +152,42 @@ try {
   check('welcome: disconnect after SDK boot does not resurrect welcome', await evaluate(`document.getElementById('fb-status').textContent === 'Not connected' && document.getElementById('fb-welcome').hidden === true`), await evaluate(`document.getElementById('fb-status').textContent`));
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: bootSeam.identifier });
 
+  // Connect-to-Facebook must run the real FB login once an App ID is saved:
+  // boot status is not_authorized (welcome visible, Not connected), login() succeeds.
+  const connectSeam = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.__FGP_TEST_SEAM = true;
+    (function () {
+      var fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+      window.FB = {
+        init: function () {},
+        login: function (cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
+        getLoginStatus: function (cb) { cb({ status: 'not_authorized', authResponse: null }); },
+        logout: function (cb) { cb({}); }
+      };
+      var origFetch = window.fetch.bind(window);
+      window.fetch = function (url, opts) {
+        var u = String(url);
+        if (u.indexOf('graph.facebook.com') !== -1) {
+          var body = u.indexOf('/me/groups') !== -1 ? { data: [] } : (u.indexOf('/me') !== -1 ? { name: 'Test User' } : {});
+          return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return origFetch(url, opts);
+      };
+    })();
+  ` });
+  await evaluate(`(() => { window.sessionStorage.removeItem('fgp-fb-session-v1'); localStorage.setItem('fgp-state-v1', JSON.stringify({ fbAppId: '12345' })); return true; })()`);
+  await reload();
+  await sleep(500);
+  const preClickState = await evaluate(`document.getElementById('fb-status').textContent + '|' + document.getElementById('fb-welcome').hidden`);
+  await evaluate(`document.getElementById('fb-welcome-open-facebook').click()`);
+  let connectBtnOk = false;
+  for (let i = 0; i < 25 && !connectBtnOk; i++) {
+    connectBtnOk = await evaluate(`document.getElementById('fb-status').textContent.includes('Test User') && document.getElementById('fb-welcome').hidden === true`);
+    if (!connectBtnOk) await sleep(200);
+  }
+  check('welcome: connect-to-facebook runs FB login when App ID saved', connectBtnOk && preClickState.startsWith('Not connected'), preClickState + ' -> ' + await evaluate(`document.getElementById('fb-status').textContent`));
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: connectSeam.identifier });
+
   // Clean up welcome fake-login state so the checks below start as on a fresh profile
   await evaluate(`(() => { window.sessionStorage.removeItem('fgp-fb-session-v1'); localStorage.removeItem('fgp-state-v1'); return true; })()`);
   await reload();

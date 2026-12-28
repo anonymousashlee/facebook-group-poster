@@ -1366,6 +1366,7 @@
   var fbWelcomeEl = document.getElementById('fb-welcome');
   var fbWelcomeConnectEl = document.getElementById('fb-welcome-connect');
   var fbWelcomeContinueEl = document.getElementById('fb-welcome-continue');
+  var fbWelcomeOpenFbEl = document.getElementById('fb-welcome-open-facebook');
 
   function hideFbWelcome() {
     if (fbWelcomeEl) fbWelcomeEl.hidden = true;
@@ -1405,6 +1406,18 @@
       state.fbWelcomeDismissed = true;
       var savedWelcome = saveState(null, 'Could not remember that choice on this device.');
       if (savedWelcome) hideFbWelcome();
+    });
+  }
+
+  if (fbWelcomeOpenFbEl) {
+    fbWelcomeOpenFbEl.addEventListener('click', function (ev) {
+      var savedAppId = (state.fbAppId || '').trim();
+      // No/invalid saved App ID: let the link open facebook.com to log in there.
+      if (!U.isValidFbAppId(savedAppId)) return;
+      // App ID saved: connect through Facebook's own login dialog instead.
+      ev.preventDefault();
+      if (fbAppIdEl) fbAppIdEl.value = savedAppId;
+      startFacebookConnect();
     });
   }
 
