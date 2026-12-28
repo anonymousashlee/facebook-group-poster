@@ -948,7 +948,9 @@
       renderFbStatus();
       var result;
       if (merged.returned === 0) {
-        result = 'Facebook returned 0 groups. Meta only returns groups created by this app with this API, so your joined groups may not be listed — groups you added manually are untouched.';
+        result = merged.groups.length
+          ? 'Facebook API returned 0 groups — expected, since Meta only lists groups created by this app. Your ' + merged.groups.length + ' groups below are unaffected.'
+          : 'Facebook API returned 0 groups — expected, since Meta only lists groups created by this app. Add your groups manually or import them from your groups page below.';
       } else {
         result = merged.returned + ' groups returned · ' + merged.added + ' new · ' + merged.updated + ' updated.';
       }

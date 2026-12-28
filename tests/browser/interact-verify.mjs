@@ -359,7 +359,7 @@ try {
   await evaluate(`window.__fbGroupsMode = 'empty'`);
   await evaluate(`document.getElementById('fb-sync-btn').click()`);
   await sleep(800);
-  check('empty FB response: honest 0-groups message, groups untouched', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('returned 0 groups') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.filter(g => g.fbId.startsWith('555')).every(g => g.enabled === true)`));
+  check('empty FB response: clear 0-groups message referencing existing groups, groups untouched', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('Facebook API returned 0 groups') && document.getElementById('fb-sync-result').textContent.includes('Your 3 groups below are unaffected') && !document.getElementById('fb-sync-result').textContent.includes('may not be listed') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.filter(g => g.fbId.startsWith('555')).every(g => g.enabled === true)`), await evaluate(`document.getElementById('fb-sync-result').textContent`));
 
   await evaluate(`window.__fbGroupsMode = 'error190'`);
   await evaluate(`document.getElementById('fb-sync-btn').click()`);
