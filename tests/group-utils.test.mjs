@@ -39,7 +39,7 @@ test('createUid returns unique non-empty strings', () => {
 });
 test('normalizeState returns defaults for null/garbage', () => {
   const d = U.normalizeState(null);
-  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '' });
+  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '', pageLastSyncAt: '' });
   assert.deepEqual(U.normalizeState('junk'), d);
   assert.deepEqual(U.normalizeState(42), d);
 });
@@ -142,9 +142,9 @@ test('mergeSyncedGroups adds new, refreshes matched, leaves absent untouched', (
   const r = U.mergeSyncedGroups(existing, [{ fbId: '111', name: 'Cars' }, { fbId: '222', name: 'Bikes' }], makeUid);
   assert.equal(r.returned, 2); assert.equal(r.added, 1); assert.equal(r.updated, 1);
   assert.equal(r.groups.length, 3);
-  assert.deepEqual(r.groups[0], { uid: 'u1', name: 'Cars', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: false });
+  assert.deepEqual(r.groups[0], { uid: 'u1', name: 'Cars', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: false, notInLastSync: false });
   assert.deepEqual(r.groups[1], existing[1]);
-  assert.deepEqual(r.groups[2], { uid: 'new1', name: 'Bikes', fbId: '222', url: 'https://www.facebook.com/groups/222/', enabled: true });
+  assert.deepEqual(r.groups[2], { uid: 'new1', name: 'Bikes', fbId: '222', url: 'https://www.facebook.com/groups/222/', enabled: true, notInLastSync: false });
 });
 test('mergeSyncedGroups with empty fetch changes nothing', () => {
   const existing = [{ uid: 'u1', name: 'Keep', fbId: '9', url: 'https://www.facebook.com/groups/9/', enabled: true }];
@@ -171,4 +171,41 @@ test('isValidFbAppId accepts numeric Meta app ids only', () => {
   assert.equal(U.isValidFbAppId('12 34'), false);
   assert.equal(U.isValidFbAppId(12345), false);
   assert.equal(U.isValidFbAppId(null), false);
+});
+test('normalizeState preserves notInLastSync and pageLastSyncAt', () => {
+  const s = U.normalizeState({ pageLastSyncAt: '2026-12-29T01:00:00Z', groups: [{ uid: 'g1', fbId: '111', notInLastSync: true }, { uid: 'g2', fbId: '222' }] });
+  assert.equal(s.pageLastSyncAt, '2026-12-29T01:00:00Z');
+  assert.equal(s.groups[0].notInLastSync, true);
+  assert.equal(s.groups[1].notInLastSync, false);
+  assert.equal(U.normalizeState({ pageLastSyncAt: 5 }).pageLastSyncAt, '');
+});
+test('isReservedGroupId flags FB utility routes only', () => {
+  assert.equal(U.isReservedGroupId('joins'), true);
+  assert.equal(U.isReservedGroupId('feed'), true);
+  assert.equal(U.isReservedGroupId('123456'), false);
+  assert.equal(U.isReservedGroupId('my-group-slug'), false);
+});
+test('mergeImportedGroups merges found, adds new, unticks absent', () => {
+  let n = 0; const makeUid = () => 'new' + (++n);
+  const existing = [
+    { uid: 'u1', name: 'Old', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: true, notInLastSync: true },
+    { uid: 'u2', name: 'Gone', fbId: '999', url: 'https://www.facebook.com/groups/999/', enabled: true, notInLastSync: false },
+  ];
+  const r = U.mergeImportedGroups(existing, [{ fbId: '111', name: 'Cars' }, { fbId: '222', name: 'Bikes' }, { fbId: 'joins', name: 'Joins' }], makeUid);
+  assert.equal(r.found, 2); assert.equal(r.added, 1); assert.equal(r.updated, 1); assert.equal(r.missing, 1);
+  assert.deepEqual(r.groups[0], { uid: 'u1', name: 'Cars', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: true, notInLastSync: false });
+  assert.deepEqual(r.groups[1], { uid: 'u2', name: 'Gone', fbId: '999', url: 'https://www.facebook.com/groups/999/', enabled: false, notInLastSync: true });
+  assert.deepEqual(r.groups[2], { uid: 'new1', name: 'Bikes', fbId: '222', url: 'https://www.facebook.com/groups/222/', enabled: true, notInLastSync: false });
+});
+test('extractGroupsFromJson accepts bookmarklet payload and bare arrays', () => {
+  const payload = JSON.stringify({ type: 'fgp-groups-import', version: 1, groups: [{ fbId: '111', name: 'Cars' }, { id: 222, name: 'Bikes' }, { fbId: 'joins', name: 'No' }] });
+  assert.deepEqual(U.extractGroupsFromJson(payload), [{ fbId: '111', name: 'Cars' }, { fbId: '222', name: 'Bikes' }]);
+  assert.deepEqual(U.extractGroupsFromJson('[]'), []);
+  assert.equal(U.extractGroupsFromJson('not json'), null);
+  assert.equal(U.extractGroupsFromJson('{"x":1}'), null);
+});
+test('extractGroupsFromText finds facebook group URLs only', () => {
+  const text = 'see https://www.facebook.com/groups/111/?ref=x and m.facebook.com/groups/222/members plus https://example.com/groups/333 and facebook.com/groups/joins and again www.facebook.com/groups/111/';
+  assert.deepEqual(U.extractGroupsFromText(text), [{ fbId: '111', name: '111' }, { fbId: '222', name: '222' }]);
+  assert.deepEqual(U.extractGroupsFromText(null), []);
 });

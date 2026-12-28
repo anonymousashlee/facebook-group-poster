@@ -54,7 +54,8 @@
           name: (typeof g.name === 'string' && g.name.trim()) ? g.name : g.fbId,
           fbId: g.fbId,
           url: buildGroupUrl(g.fbId),
-          enabled: g.enabled === undefined ? true : Boolean(g.enabled)
+          enabled: g.enabled === undefined ? true : Boolean(g.enabled),
+          notInLastSync: g.notInLastSync === true
         });
       });
     }
@@ -91,19 +92,29 @@
       delaySeconds: ALLOWED_DELAYS.indexOf(src.delaySeconds) !== -1 ? src.delaySeconds : 30,
       fbAppId: typeof src.fbAppId === 'string' ? src.fbAppId.trim() : '',
       fbAutoSync: typeof src.fbAutoSync === 'boolean' ? src.fbAutoSync : true,
-      fbLastSyncAt: typeof src.fbLastSyncAt === 'string' ? src.fbLastSyncAt : ''
+      fbLastSyncAt: typeof src.fbLastSyncAt === 'string' ? src.fbLastSyncAt : '',
+      pageLastSyncAt: typeof src.pageLastSyncAt === 'string' ? src.pageLastSyncAt : ''
     };
   }
 
-  function normalizeApiGroups(list) {
+  var RESERVED_GROUP_IDS = ['joins', 'feed', 'search', 'discover', 'create'];
+
+  function isReservedGroupId(fbId) {
+    return typeof fbId === 'string' && RESERVED_GROUP_IDS.indexOf(fbId) !== -1;
+  }
+
+  function dedupeApiEntries(list, filterReserved) {
     var out = [];
     var seen = {};
     if (!Array.isArray(list)) return out;
     list.forEach(function (e) {
       if (!isPlainObject(e)) return;
-      var fbId = (typeof e.id === 'string' && e.id.trim()) ? e.id.trim()
+      var fbId = (typeof e.fbId === 'string' && e.fbId.trim()) ? e.fbId.trim()
+        : (typeof e.id === 'string' && e.id.trim()) ? e.id.trim()
+        : (typeof e.fbId === 'number' && isFinite(e.fbId)) ? String(e.fbId)
         : (typeof e.id === 'number' && isFinite(e.id)) ? String(e.id) : '';
       if (!fbId || seen[fbId]) return;
+      if (filterReserved && isReservedGroupId(fbId)) return;
       seen[fbId] = true;
       var name = (typeof e.name === 'string' && e.name.trim()) ? e.name.trim() : fbId;
       out.push({ fbId: fbId, name: name });
@@ -111,20 +122,14 @@
     return out;
   }
 
+  function normalizeApiGroups(list) {
+    return dedupeApiEntries(list, false);
+  }
+
   function mergeSyncedGroups(existing, fetched, makeUid) {
     var groups = Array.isArray(existing) ? existing.slice() : [];
     var uidFn = typeof makeUid === 'function' ? makeUid : createUid;
-    var valid = [];
-    var seen = {};
-    (Array.isArray(fetched) ? fetched : []).forEach(function (f) {
-      if (!isPlainObject(f)) return;
-      var fbId = (typeof f.fbId === 'string' && f.fbId.trim()) ? f.fbId.trim()
-        : (typeof f.id === 'string' && f.id.trim()) ? f.id.trim()
-        : (typeof f.id === 'number' && isFinite(f.id)) ? String(f.id) : '';
-      if (!fbId || seen[fbId]) return;
-      seen[fbId] = true;
-      valid.push({ fbId: fbId, name: (typeof f.name === 'string' && f.name.trim()) ? f.name.trim() : fbId });
-    });
+    var valid = dedupeApiEntries(fetched, false);
     var added = 0;
     var updated = 0;
     valid.forEach(function (f) {
@@ -133,15 +138,75 @@
         if (groups[i] && groups[i].fbId === f.fbId) { idx = i; break; }
       }
       if (idx === -1) {
-        groups.push({ uid: uidFn(), name: f.name, fbId: f.fbId, url: buildGroupUrl(f.fbId), enabled: true });
+        groups.push({ uid: uidFn(), name: f.name, fbId: f.fbId, url: buildGroupUrl(f.fbId), enabled: true, notInLastSync: false });
         added++;
       } else {
         var g = groups[idx];
         if (g.name !== f.name) updated++;
-        groups[idx] = { uid: g.uid, name: f.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled };
+        groups[idx] = { uid: g.uid, name: f.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled, notInLastSync: false };
       }
     });
     return { groups: groups, returned: valid.length, added: added, updated: updated };
+  }
+
+  function mergeImportedGroups(existing, imported, makeUid) {
+    var groups = Array.isArray(existing) ? existing.slice() : [];
+    var uidFn = typeof makeUid === 'function' ? makeUid : createUid;
+    var valid = dedupeApiEntries(imported, true);
+    var foundIds = {};
+    valid.forEach(function (f) { foundIds[f.fbId] = true; });
+    var added = 0;
+    var updated = 0;
+    valid.forEach(function (f) {
+      var idx = -1;
+      for (var i = 0; i < groups.length; i++) {
+        if (groups[i] && groups[i].fbId === f.fbId) { idx = i; break; }
+      }
+      if (idx === -1) {
+        groups.push({ uid: uidFn(), name: f.name, fbId: f.fbId, url: buildGroupUrl(f.fbId), enabled: true, notInLastSync: false });
+        added++;
+      } else {
+        var g = groups[idx];
+        if (g.name !== f.name) updated++;
+        groups[idx] = { uid: g.uid, name: f.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled, notInLastSync: false };
+      }
+    });
+    var missing = 0;
+    groups = groups.map(function (g) {
+      if (g && g.fbId && !foundIds[g.fbId]) {
+        missing++;
+        return { uid: g.uid, name: g.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: false, notInLastSync: true };
+      }
+      return g;
+    });
+    return { groups: groups, found: valid.length, added: added, updated: updated, missing: missing };
+  }
+
+  function extractGroupsFromJson(text) {
+    if (typeof text !== 'string') return null;
+    var parsed;
+    try { parsed = JSON.parse(text); } catch (e) { return null; }
+    var list = null;
+    if (Array.isArray(parsed)) list = parsed;
+    else if (isPlainObject(parsed) && Array.isArray(parsed.groups)) list = parsed.groups;
+    else return null;
+    return dedupeApiEntries(list, true);
+  }
+
+  function extractGroupsFromText(text) {
+    if (typeof text !== 'string' || !text) return [];
+    var out = [];
+    var seen = {};
+    var re = /(?:https?:\/\/)?(?:[a-z0-9-]+\.)*facebook\.com\/groups\/([^/?#\s"'<>]+)/gi;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      var fbId = m[1];
+      try { fbId = decodeURIComponent(fbId); } catch (e) { /* keep raw segment */ }
+      if (!fbId || seen[fbId] || isReservedGroupId(fbId)) continue;
+      seen[fbId] = true;
+      out.push({ fbId: fbId, name: fbId });
+    }
+    return out;
   }
 
   function hasGrantedScope(granted, scope) {
@@ -207,6 +272,10 @@
     normalizeState: normalizeState,
     normalizeApiGroups: normalizeApiGroups,
     mergeSyncedGroups: mergeSyncedGroups,
+    isReservedGroupId: isReservedGroupId,
+    mergeImportedGroups: mergeImportedGroups,
+    extractGroupsFromJson: extractGroupsFromJson,
+    extractGroupsFromText: extractGroupsFromText,
     hasGrantedScope: hasGrantedScope,
     isValidFbAppId: isValidFbAppId,
     planCopyAttempts: planCopyAttempts,
