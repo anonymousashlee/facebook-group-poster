@@ -52,7 +52,9 @@ password) and syncs groups via the Graph API into the same list:
 
 ## Important limits (by design)
 
-- **No Facebook login, no password, no automated posting.** Facebook
+- **No password handling and no automated posting.** The optional
+  login above uses Facebook's own dialog — this app never sees or
+  stores your password. Facebook
   does not allow member-only groups to be posted to silently by an
   app, and accounts get flagged for mass automation. You always tap
   Post yourself in Facebook; the app only sequences and tracks.
@@ -112,6 +114,17 @@ test runner — no dependencies to install:
 
 ```bash
 node --test tests/group-utils.test.mjs
+```
+
+Browser behaviour (compose/groups/queue flows, clipboard chains,
+the fake-Facebook-SDK login/sync edge cases, persistence, and the
+390px layout check) is covered by a headless-Chrome harness that
+needs Google Chrome installed (the scripts expect it at
+`/Applications/Google Chrome.app`):
+
+```bash
+node tests/browser/interact-verify.mjs
+node tests/browser/cdp-verify.mjs
 ```
 
 ## Verification checklist

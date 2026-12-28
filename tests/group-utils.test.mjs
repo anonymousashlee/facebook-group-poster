@@ -163,3 +163,12 @@ test('facebook defaults on empty state (Task 2 regression pin)', () => {
   assert.equal(s.fbLastSyncAt, '');
   assert.equal(s.fbAppId, '');
 });
+test('isValidFbAppId accepts numeric Meta app ids only', () => {
+  assert.equal(U.isValidFbAppId('12345'), true);
+  assert.equal(U.isValidFbAppId(' 123456789012345 '), true);
+  assert.equal(U.isValidFbAppId(''), false);
+  assert.equal(U.isValidFbAppId('abc'), false);
+  assert.equal(U.isValidFbAppId('12 34'), false);
+  assert.equal(U.isValidFbAppId(12345), false);
+  assert.equal(U.isValidFbAppId(null), false);
+});

@@ -653,6 +653,11 @@
   var fbSession = null;
   var fbSdkReady = false;
   var fbSdkPromise = null;
+  var fbSdkAppId = null;
+  var fbUnverified = false;
+  var fbGeneration = 0;
+  var fbSyncPromise = null;
+  var fbConnecting = false;
 
   var fbAppIdEl = document.getElementById('fb-app-id');
   var fbSaveAppIdBtnEl = document.getElementById('fb-save-app-id');
@@ -689,17 +694,30 @@
     return {
       accessToken: auth.accessToken,
       userID: String(auth.userID || ''),
+      appId: (state && state.fbAppId) || '',
       grantedScopes: String(auth.grantedScopes || ''),
-      name: (fbSession && fbSession.name) || '',
+      name: (fbSession && auth.userID && String(auth.userID) === String(fbSession.userID || '') && fbSession.name) ? fbSession.name : '',
       expiresAt: Date.now() + ((auth.expiresIn || 3600) * 1000)
     };
   }
 
+  function hasTrustedFb() {
+    return !!(window.FB && typeof window.FB.init === 'function' &&
+      (document.getElementById('facebook-jssdk') || window.__FGP_TEST_SEAM === true));
+  }
+
   function loadFacebookSdk() {
-    if (fbSdkReady && window.FB) return Promise.resolve();
-    if (fbSdkPromise) return fbSdkPromise;
     var appId = (state.fbAppId || '').trim();
     if (!appId) return Promise.reject(new Error('Missing App ID'));
+    if (fbSdkReady && fbSdkAppId && fbSdkAppId !== appId) {
+      fbSdkReady = false;
+      fbSdkPromise = null;
+      fbSdkAppId = null;
+      fbGeneration++;
+      saveSession(null);
+    }
+    if (fbSdkReady && window.FB && fbSdkAppId === appId) return Promise.resolve();
+    if (fbSdkPromise) return fbSdkPromise;
     fbSdkPromise = new Promise(function (resolve, reject) {
       var settled = false;
       var poll = null;
@@ -711,66 +729,94 @@
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (poll) clearInterval(poll);
         fbSdkPromise = null;
         reject(new Error(msg));
       }
       function initSdk() {
+        if (settled) {
+          if (poll) clearInterval(poll);
+          return;
+        }
+        if ((state.fbAppId || '').trim() !== appId) {
+          fail('app-id-changed');
+          return;
+        }
         try {
           window.FB.init({ appId: appId, cookie: true, xfbml: false, version: FB_SDK_VERSION });
         } catch (e) {
-          if (poll) clearInterval(poll);
           fail('init failed');
           return;
         }
-        if (settled) return;
         settled = true;
         clearTimeout(timer);
         if (poll) clearInterval(poll);
         fbSdkReady = true;
+        fbSdkAppId = appId;
         resolve();
       }
-      if (window.FB && typeof window.FB.init === 'function') { initSdk(); return; }
+      if (hasTrustedFb()) { initSdk(); return; }
       window.fbAsyncInit = initSdk;
       if (!document.getElementById('facebook-jssdk')) {
         var js = document.createElement('script');
         js.id = 'facebook-jssdk';
         js.async = true;
         js.src = 'https://connect.facebook.net/en_US/sdk.js';
-        js.onerror = function () { if (poll) clearInterval(poll); fail('script load failed'); };
+        js.onerror = function () { fail('script load failed'); };
         var first = document.getElementsByTagName('script')[0];
         first.parentNode.insertBefore(js, first);
       }
       poll = setInterval(function () {
-        if (window.FB && typeof window.FB.init === 'function' && !settled) initSdk();
+        if (!settled && hasTrustedFb()) initSdk();
       }, 100);
     });
     return fbSdkPromise;
   }
 
-  function fbGetLoginStatus() {
+  function withSdkCallback(invoke, timeoutMs, fallback) {
     return new Promise(function (resolve) {
-      try { window.FB.getLoginStatus(function (r) { resolve(r || {}); }); }
-      catch (e) { resolve({ status: 'unknown' }); }
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resolve(fallback);
+      }, timeoutMs);
+      try {
+        invoke(function (resp) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(resp || fallback);
+        });
+      } catch (e) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(fallback);
+      }
     });
+  }
+
+  function fbGetLoginStatus() {
+    return withSdkCallback(function (cb) { window.FB.getLoginStatus(cb); }, 10000, { status: 'unknown' });
   }
 
   function fbLogin() {
-    return new Promise(function (resolve) {
-      try {
-        window.FB.login(function (r) { resolve(r || {}); }, { scope: 'public_profile,email,' + FB_GROUP_SCOPE });
-      } catch (e) { resolve({ status: 'unknown' }); }
-    });
+    return withSdkCallback(function (cb) {
+      window.FB.login(cb, { scope: 'public_profile,email,' + FB_GROUP_SCOPE });
+    }, 120000, { status: 'unknown' });
   }
 
   function fbLogout() {
-    return new Promise(function (resolve) {
-      try { window.FB.logout(function () { resolve(); }); }
-      catch (e) { resolve(); }
-    });
+    return withSdkCallback(function (cb) { window.FB.logout(cb); }, 10000, {}).then(function () {});
   }
 
   function graphFetchUrl(url, accessToken) {
-    return fetch(url, { headers: { Authorization: 'Bearer ' + accessToken } }).then(function (resp) {
+    var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, 20000) : null;
+    var opts = { headers: { Authorization: 'Bearer ' + accessToken } };
+    if (controller) opts.signal = controller.signal;
+    return fetch(url, opts).then(function (resp) {
       return resp.json().catch(function () { return {}; }).then(function (json) {
         var fbErr = json && json.error;
         if (!resp.ok || fbErr) {
@@ -781,6 +827,18 @@
         }
         return json;
       });
+    }).then(function (json) {
+      if (timer) clearTimeout(timer);
+      return json;
+    }, function (err) {
+      if (timer) clearTimeout(timer);
+      if (err && err.name === 'AbortError') {
+        var timeoutErr = new Error('Facebook request timed out');
+        timeoutErr.fbCode = 0;
+        timeoutErr.fbMessage = timeoutErr.message;
+        throw timeoutErr;
+      }
+      throw err;
     });
   }
 
@@ -797,7 +855,11 @@
         if (Array.isArray(json.data)) all = all.concat(json.data);
         pages++;
         var next = json.paging && json.paging.next;
-        if (next && pages < 10) return nextPage(next);
+        if (next && pages < 10) {
+          var nextOk = false;
+          try { nextOk = new URL(next).origin === 'https://graph.facebook.com'; } catch (e) { nextOk = false; }
+          if (nextOk) return nextPage(next);
+        }
         return all;
       });
     }
@@ -812,11 +874,11 @@
     if (!fbStatusEl) return;
     var connected = !!(fbSession && fbSession.accessToken);
     fbStatusEl.textContent = connected
-      ? ('Connected' + (fbSession.name ? (' as ' + fbSession.name) : ''))
+      ? ('Connected' + (fbSession.name ? (' as ' + fbSession.name) : '') + (fbUnverified ? ' (could not verify login)' : ''))
       : 'Not connected';
     if (fbDisconnectBtnEl) fbDisconnectBtnEl.hidden = !connected;
-    if (fbSyncBtnEl) fbSyncBtnEl.disabled = !connected;
-    if (fbConnectBtnEl) fbConnectBtnEl.disabled = connected;
+    if (fbSyncBtnEl) fbSyncBtnEl.disabled = !connected || !!fbSyncPromise;
+    if (fbConnectBtnEl) fbConnectBtnEl.disabled = connected || fbConnecting;
     if (fbLastSyncEl) {
       fbLastSyncEl.textContent = state.fbLastSyncAt
         ? ('Last synced: ' + formatRecordTime(state.fbLastSyncAt))
@@ -826,25 +888,34 @@
   }
 
   function syncFacebookGroups(opts) {
+    if (fbSyncPromise) return fbSyncPromise;
     var auto = !!(opts && opts.auto);
     var session = fbSession || loadSession();
     if (!session || !session.accessToken) {
       setSyncResult('Connect Facebook first, then tap Sync now.');
       return Promise.resolve(false);
     }
+    var gen = fbGeneration;
+    var tokenAtStart = session.accessToken;
     if (fbSyncBtnEl) fbSyncBtnEl.disabled = true;
     setSyncResult('Syncing groups from Facebook…');
-    return fetchAllFbGroups(session.accessToken).then(function (raw) {
+    fbSyncPromise = fetchAllFbGroups(session.accessToken).then(function (raw) {
+      if (gen !== fbGeneration || !fbSession || fbSession.accessToken !== tokenAtStart) {
+        setSyncResult('Sync cancelled — Facebook was disconnected.');
+        renderFbStatus();
+        return false;
+      }
       var fetched = U.normalizeApiGroups(raw);
       var merged = U.mergeSyncedGroups(state.groups, fetched, U.createUid);
       state.groups = merged.groups;
       state.fbLastSyncAt = new Date().toISOString();
+      fbUnverified = false;
       var savedSync = saveState();
       renderGroups();
       renderQueue();
       renderFbStatus();
-      var scopeNote = (session.grantedScopes && !U.hasGrantedScope(session.grantedScopes, FB_GROUP_SCOPE))
-        ? ' Groups permission was not granted.' : '';
+      var scopeNote = (!U.hasGrantedScope(session.grantedScopes || '', FB_GROUP_SCOPE))
+        ? ' Groups permission was not granted. Disconnect, then Connect again and allow the groups permission if Facebook offers it.' : '';
       var result;
       if (merged.returned === 0) {
         result = 'Facebook returned 0 groups. Meta only returns groups created by this app with this API, so your joined groups may not be listed — groups you added manually are untouched.';
@@ -854,35 +925,81 @@
       if (!savedSync) result += ' Could not save on this device.';
       setSyncResult(result);
       if (!auto && savedSync) showToast(result);
-      if (fbSyncBtnEl) fbSyncBtnEl.disabled = false;
       return true;
     }).catch(function (err) {
-      if (fbSyncBtnEl) fbSyncBtnEl.disabled = false;
+      if (gen !== fbGeneration) {
+        renderFbStatus();
+        return false;
+      }
       var code = err && err.fbCode;
       if (code === 190) {
+        fbGeneration++;
         saveSession(null);
+        fbUnverified = false;
         renderFbStatus();
         setSyncResult('Facebook session expired — tap Connect Facebook again.');
       } else if (code === 10) {
-        setSyncResult("Facebook did not grant the groups permission. You can grant it in Facebook's login dialog, but Meta only returns groups created by this app with this API.");
+        renderFbStatus();
+        setSyncResult("Facebook did not grant the groups permission. Disconnect, then Connect again and allow the groups permission if Facebook offers it — but Meta only returns groups created by this app with this API.");
       } else {
+        renderFbStatus();
         var msg = String((err && err.message) || 'Unknown error').slice(0, 180);
         setSyncResult('Facebook sync failed: ' + msg);
       }
       return false;
+    }).then(function (result) {
+      fbSyncPromise = null;
+      renderFbStatus();
+      return result;
+    }, function (err) {
+      fbSyncPromise = null;
+      renderFbStatus();
+      throw err;
     });
+    return fbSyncPromise;
+  }
+
+  function resetFbSdkState() {
+    fbGeneration++;
+    fbSdkReady = false;
+    fbSdkPromise = null;
+    fbSdkAppId = null;
+    fbUnverified = false;
+    saveSession(null);
+  }
+
+  function applyFbAppId(rawValue) {
+    var v = (rawValue || '').trim();
+    if (!v) {
+      var had = !!state.fbAppId;
+      state.fbAppId = '';
+      resetFbSdkState();
+      var savedClear = saveState();
+      renderFbStatus();
+      return { ok: savedClear, changed: had, cleared: true, invalid: false };
+    }
+    if (!U.isValidFbAppId(v)) return { ok: false, changed: false, cleared: false, invalid: true };
+    var changed = v !== state.fbAppId;
+    if (changed) resetFbSdkState();
+    state.fbAppId = v;
+    var saved = saveState();
+    renderFbStatus();
+    return { ok: saved, changed: changed, cleared: false, invalid: false };
   }
 
   if (fbSaveAppIdBtnEl) {
     fbSaveAppIdBtnEl.addEventListener('click', function () {
       var v = (fbAppIdEl && fbAppIdEl.value || '').trim();
-      if (!v) {
-        showToast('Paste your Facebook App ID first — see the setup steps below.');
+      var res = applyFbAppId(v);
+      if (res.invalid) {
+        showToast('That does not look like a Facebook App ID (numbers only — copy it from your app dashboard).');
         if (fbAppIdEl) fbAppIdEl.focus();
         return;
       }
-      state.fbAppId = v;
-      if (saveState()) showToast('App ID saved on this device.');
+      if (!res.ok) return;
+      showToast(res.cleared
+        ? 'App ID removed from this device.'
+        : (res.changed ? 'App ID saved — tap Connect Facebook to log in with this app.' : 'App ID saved on this device.'));
     });
   }
 
@@ -895,21 +1012,33 @@
 
   if (fbConnectBtnEl) {
     fbConnectBtnEl.addEventListener('click', function () {
+      if (fbConnecting) return;
       var appId = (fbAppIdEl && fbAppIdEl.value || '').trim();
       if (!appId) {
         showToast('Paste your Facebook App ID first — see the setup steps below.');
         if (fbAppIdEl) fbAppIdEl.focus();
         return;
       }
-      state.fbAppId = appId;
-      saveState();
-      fbConnectBtnEl.disabled = true;
+      if (!U.isValidFbAppId(appId)) {
+        showToast('That does not look like a Facebook App ID (numbers only — copy it from your app dashboard).');
+        if (fbAppIdEl) fbAppIdEl.focus();
+        return;
+      }
+      if (appId !== state.fbAppId) applyFbAppId(appId);
+      fbConnecting = true;
+      renderFbStatus();
       loadFacebookSdk().then(function () {
         return fbLogin();
       }).then(function (resp) {
-        fbConnectBtnEl.disabled = false;
+        fbConnecting = false;
         if (resp && resp.status === 'connected' && resp.authResponse) {
           var session = sessionFromAuth(resp.authResponse);
+          if (!session) {
+            renderFbStatus();
+            showToast('Facebook login was not completed.');
+            return null;
+          }
+          fbUnverified = false;
           saveSession(session);
           return graphGet('/me?fields=name', session.accessToken).then(function (me) {
             if (me && me.name) { session.name = me.name; saveSession(session); }
@@ -923,9 +1052,14 @@
         renderFbStatus();
         showToast('Facebook login was not completed.');
         return null;
-      }).catch(function () {
-        fbConnectBtnEl.disabled = false;
-        showToast('Could not load Facebook login (script blocked or network down). Manual group adding still works.');
+      }).catch(function (err) {
+        fbConnecting = false;
+        renderFbStatus();
+        if (err && err.message === 'app-id-changed') {
+          showToast('App ID changed — tap Connect Facebook again to use the new app.');
+        } else {
+          showToast('Could not load Facebook login (script blocked or network down). Manual group adding still works.');
+        }
       });
     });
   }
@@ -933,6 +1067,8 @@
   if (fbDisconnectBtnEl) {
     fbDisconnectBtnEl.addEventListener('click', function () {
       function done() {
+        fbGeneration++;
+        fbUnverified = false;
         saveSession(null);
         renderFbStatus();
         setSyncResult('');
@@ -952,27 +1088,48 @@
   renderFbStatus();
 
   if (state.fbAppId) {
+    var bootGen = fbGeneration;
     loadFacebookSdk().then(function () {
+      if (bootGen !== fbGeneration) return null;
       return fbGetLoginStatus();
     }).then(function (resp) {
+      if (bootGen !== fbGeneration) return null;
       if (resp && resp.status === 'connected' && resp.authResponse) {
         var session = sessionFromAuth(resp.authResponse);
+        if (!session) {
+          saveSession(null);
+          fbUnverified = false;
+          renderFbStatus();
+          return null;
+        }
+        fbUnverified = false;
         saveSession(session);
         return graphGet('/me?fields=name', session.accessToken).then(function (me) {
+          if (bootGen !== fbGeneration) return null;
           if (me && me.name) { session.name = me.name; saveSession(session); }
           renderFbStatus();
           if (state.fbAutoSync) return syncFacebookGroups({ auto: true });
           return null;
         }).catch(function () {
+          if (bootGen !== fbGeneration) return null;
           renderFbStatus();
           if (state.fbAutoSync) return syncFacebookGroups({ auto: true });
           return null;
         });
       }
+      // Facebook says not authorized / not logged in: that is authoritative.
+      saveSession(null);
+      fbUnverified = false;
       renderFbStatus();
       return null;
     }).catch(function () {
-      if (fbStatusEl && !fbSession) fbStatusEl.textContent = 'Not connected (could not check Facebook login)';
+      if (bootGen !== fbGeneration) return;
+      if (fbSession) {
+        fbUnverified = true;
+        renderFbStatus();
+      } else if (fbStatusEl) {
+        fbStatusEl.textContent = 'Not connected (could not check Facebook login)';
+      }
     });
   }
 

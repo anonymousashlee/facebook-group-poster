@@ -1,0 +1,290 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+const SCRATCH = path.dirname(new URL(import.meta.url).pathname);
+const ROOT = path.resolve(SCRATCH, '..', '..');
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+
+const server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const file = path.join(ROOT, p === '/' ? 'index.html' : p);
+  if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const pageUrl = `http://127.0.0.1:${server.address().port}/`;
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'fgp-cdp2-'));
+const cdpPort = 19334;
+const chrome = spawn(CHROME, [
+  '--headless=new', '--disable-gpu', `--user-data-dir=${profile}`,
+  '--window-size=1280,900', '--hide-scrollbars',
+  `--remote-debugging-port=${cdpPort}`, '--remote-debugging-address=127.0.0.1', 'about:blank'
+], { stdio: 'ignore' });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ws; const results = [];
+function check(name, ok, extra = '') { results.push({ name, ok: !!ok, extra: String(extra).slice(0, 200) }); }
+
+try {
+  let target = null;
+  for (let i = 0; i < 50 && !target; i++) {
+    try { const l = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json(); target = l.find(t => t.type === 'page'); } catch (e) {}
+    if (!target) await sleep(200);
+  }
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let seq = 0; const pending = new Map(); const exceptions = [];
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); }
+    else if (m.method === 'Runtime.exceptionThrown') exceptions.push(JSON.stringify(m.params.exceptionDetails?.exception?.description || '').slice(0, 300));
+    else if (m.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true });
+  };
+  const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
+  const evaluate = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 400)); return r.result.value; };
+  const waitReady = async () => { for (let i = 0; i < 50; i++) { if (await evaluate('document.readyState') === 'complete') break; await sleep(200); } await sleep(700); };
+  const reload = async () => { await send('Page.reload'); await waitReady(); };
+
+  await send('Page.enable'); await send('Runtime.enable'); await send('DOM.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send('Page.navigate', { url: pageUrl }); await waitReady();
+  check('fresh load: compose visible', await evaluate(`!document.getElementById('panel-compose').hidden`));
+
+  // Corrupt storage boot (Task 2 deferred item)
+  await evaluate(`localStorage.setItem('fgp-state-v1', '{corrupt json')`);
+  await reload();
+  check('corrupt storage reload boots with empty draft', await evaluate(`document.getElementById('post-text').value === ''`));
+
+  // Facebook card: no-App-ID boot state, then App ID persistence
+  check('fb card: not connected + sync disabled with no App ID', await evaluate(`document.getElementById('fb-status').textContent === 'Not connected' && document.getElementById('fb-sync-btn').disabled === true`));
+  await evaluate(`document.getElementById('fb-app-id').value = '12345'`);
+  await evaluate(`document.getElementById('fb-save-app-id').click()`);
+  await sleep(300);
+  await reload(); await sleep(500);
+  check('fb App ID persists after reload', await evaluate(`document.getElementById('fb-app-id').value === '12345'`));
+
+  // Compose + persistence
+  await evaluate(`(() => { const t = document.getElementById('post-text'); t.value = 'Hello groups'; t.dispatchEvent(new Event('input', { bubbles: true })); const l = document.getElementById('post-link'); l.value = 'https://example.com/a-video'; l.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(500); await reload();
+  check('draft text+link persist after reload', await evaluate(`document.getElementById('post-text').value === 'Hello groups' && document.getElementById('post-link').value === 'https://example.com/a-video'`));
+
+  // Media via CDP file input
+  const doc = await send('DOM.getDocument', { depth: 1 });
+  const q = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#media-input' });
+  await send('DOM.setFileInputFiles', { files: [path.join(ROOT, 'icons/icon-192.png')], nodeId: q.nodeId });
+  await evaluate(`document.getElementById('media-input').dispatchEvent(new Event('change'))`);
+  await sleep(1000);
+  check('media thumbnail rendered', await evaluate(`document.querySelectorAll('#media-list .media-item').length === 1 && !!document.querySelector('#media-list img')`));
+  await reload(); await sleep(500);
+  check('media thumbnail persists after reload (IndexedDB)', await evaluate(`document.querySelectorAll('#media-list .media-item').length === 1`));
+
+  // Groups: garbage rejected, valid added
+  await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
+  await evaluate(`(() => { const u = document.getElementById('group-url'); u.value = 'not a group'; return true; })()`);
+  await evaluate(`document.getElementById('group-add-btn').click()`);
+  await sleep(300);
+  check('garbage group rejected', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length === 0`));
+  await evaluate(`(() => { document.getElementById('group-name').value = 'Test Deals'; const u = document.getElementById('group-url'); u.value = 'https://www.facebook.com/groups/123456789/?ref=share'; return true; })()`);
+  await evaluate(`document.getElementById('group-add-btn').click()`);
+  await sleep(300);
+  const g = await evaluate(`JSON.stringify(JSON.parse(localStorage.getItem('fgp-state-v1')).groups[0] || null)`);
+  const gObj = JSON.parse(g);
+  check('valid group added with parsed id/url', gObj && gObj.fbId === '123456789' && gObj.name === 'Test Deals' && gObj.url === 'https://www.facebook.com/groups/123456789%2F'.replace('%2F', '/'), g);
+  check('group row rendered', await evaluate(`document.getElementById('group-list').textContent.includes('Test Deals')`));
+
+  // Queue
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(300);
+  check('queue current group + progress', await evaluate(`document.getElementById('queue-current').textContent.includes('Test Deals') && document.getElementById('progress-text').textContent.includes('0 of 1 done')`));
+  check('open-group fallback link visible with href', await evaluate(`(() => { const a = document.getElementById('group-open-link'); return !a.hidden && a.href.includes('groups/123456789'); })()`));
+  const shot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(os.tmpdir(), 'fgp-verify-queue-390.png'), Buffer.from(shot.data, 'base64'));
+
+  // Fix pass: copy-only must guarantee a text copy (never the combined ClipboardItem write)
+  await evaluate(`(() => { window.__clipCalls = []; const fake = { write: async () => { window.__clipCalls.push('write'); }, writeText: async t => { window.__clipCalls.push('text:' + t); } }; try { Object.defineProperty(window.navigator, 'clipboard', { value: fake, configurable: true }); } catch (e) { window.navigator.clipboard = fake; } return true; })()`);
+  await evaluate(`document.getElementById('btn-copy-only').click()`);
+  await sleep(600);
+  check('copy-only uses text copy, never combined write', await evaluate(`window.__clipCalls.length === 1 && window.__clipCalls[0].startsWith('text:')`), await evaluate(`JSON.stringify(window.__clipCalls || [])`));
+
+  // Fix pass: a failed save must not be overwritten by a success toast
+  await evaluate(`(() => { window.__origSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new Error('quota'); }; return true; })()`);
+  await evaluate(`document.getElementById('btn-posted').click()`);
+  await sleep(300);
+  check('save failure toast is not overwritten by success toast', await evaluate(`document.getElementById('toast').textContent.includes('Could not save')`), await evaluate(`document.getElementById('toast').textContent`));
+  await evaluate(`Storage.prototype.setItem = window.__origSetItem`);
+
+  // Fix pass: tapping the status chip clears a mistaken mark
+  await evaluate(`document.querySelector('.chip-btn')?.click()`);
+  await sleep(300);
+  check('chip tap clears mistaken mark (undo)', await evaluate(`document.getElementById('progress-text').textContent.includes('0 of 1 done')`));
+
+  await evaluate(`document.getElementById('btn-posted').click()`);
+  await sleep(300);
+  check('mark posted updates progress + storage', await evaluate(`document.getElementById('progress-text').textContent.includes('1 of 1 done') && Object.values(JSON.parse(localStorage.getItem('fgp-state-v1')).records)[0]?.status === 'posted'`));
+  await reload(); await sleep(300);
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  check('queue progress persists mid-round reload', await evaluate(`document.getElementById('progress-text').textContent.includes('1 of 1 done')`));
+  await evaluate(`document.getElementById('btn-reset-round').click()`);
+  await sleep(300);
+  check('reset round clears marks', await evaluate(`document.getElementById('progress-text').textContent.includes('0 of 1 done')`));
+  await evaluate(`document.getElementById('btn-clear-media').click()`);
+  await sleep(800);
+  check('clear media empties media list + state', await evaluate(`document.querySelectorAll('#media-list .media-item').length === 0 && JSON.parse(localStorage.getItem('fgp-state-v1')).media.length === 0`));
+
+  // Facebook Login + sync with a fake SDK and stubbed Graph fetch
+  await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
+  await sleep(200);
+  await evaluate(`(() => {
+    window.__fbGroupsMode = 'data';
+    window.__fbLoginMode = 'ok';
+    window.__origFetch = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes('graph.facebook.com')) {
+        let body = {}; let status = 200;
+        const mode = window.__fbGroupsMode;
+        if (mode === 'error190') { status = 400; body = { error: { code: 190, message: 'Session expired' } }; }
+        else if (u.includes('after=PAGE2')) {
+          if (mode === 'page2error') { status = 400; body = { error: { code: 190, message: 'Session expired' } }; }
+          else { body = { data: [{ id: '555000333', name: 'Page Two' }] }; }
+        }
+        else if (u.includes('/me/groups')) {
+          if (mode === 'empty') body = { data: [] };
+          else if (mode === 'paged') body = { data: [{ id: '555000111', name: 'Synced Cars' }], paging: { next: 'https://graph.facebook.com/v27.0/me/groups?after=PAGE2' } };
+          else if (mode === 'page2error') body = { data: [{ id: '555000999', name: 'Should Not Merge' }], paging: { next: 'https://graph.facebook.com/v27.0/me/groups?after=PAGE2' } };
+          else if (mode === 'evilnext') body = { data: [{ id: '555000777', name: 'Evil Next Page' }], paging: { next: 'https://evil.example/steal' } };
+          else body = { data: [{ id: '555000111', name: 'Synced Cars' }, { id: '555000222', name: 'Synced Bikes' }] };
+        }
+        else if (u.includes('/me')) { body = { name: 'Test User' }; }
+        return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      }
+      return window.__origFetch(url, opts);
+    };
+    if (!document.getElementById('facebook-jssdk')) {
+      const s = document.createElement('script');
+      s.id = 'facebook-jssdk';
+      document.head.appendChild(s);
+    }
+    window.__FGP_TEST_SEAM = true;
+    const fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+    const fakeFB = {
+      init() {},
+      login(cb) {
+        if (window.__fbLoginMode === 'denied') { cb({ status: 'not_authorized', authResponse: null }); return; }
+        if (window.__fbLoginMode === 'noscope') { cb({ status: 'connected', authResponse: Object.assign({}, fakeAuth, { grantedScopes: 'public_profile,email' }) }); return; }
+        cb({ status: 'connected', authResponse: fakeAuth });
+      },
+      getLoginStatus(cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
+      logout(cb) { cb({}); }
+    };
+    try { Object.defineProperty(window, 'FB', { value: fakeFB, configurable: true, writable: true }); }
+    catch (e) { window.FB = fakeFB; }
+    return true;
+  })()`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(1200);
+  const fbStored = await evaluate(`JSON.stringify(JSON.parse(localStorage.getItem('fgp-state-v1')).groups.map(g => g.fbId))`);
+  check('fake FB connect: connected status + synced groups merged', await evaluate(`document.getElementById('fb-status').textContent.includes('Test User') && document.getElementById('group-list').textContent.includes('Synced Cars') && document.getElementById('group-list').textContent.includes('Synced Bikes')`), fbStored);
+  check('fake FB connect: last-synced recorded', await evaluate(`!document.getElementById('fb-last-sync').textContent.includes('never') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '555000111')`), fbStored);
+
+  await evaluate(`window.__fbGroupsMode = 'empty'`);
+  await evaluate(`document.getElementById('fb-sync-btn').click()`);
+  await sleep(800);
+  check('empty FB response: honest 0-groups message, groups untouched', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('returned 0 groups') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.filter(g => g.fbId.startsWith('555')).every(g => g.enabled === true)`));
+
+  await evaluate(`window.__fbGroupsMode = 'error190'`);
+  await evaluate(`document.getElementById('fb-sync-btn').click()`);
+  await sleep(800);
+  check('FB 190 expiry: session-expired message, disconnected, groups unchanged', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('session expired') && document.getElementById('fb-status').textContent === 'Not connected' && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length === 3`));
+
+  await evaluate(`window.__fbGroupsMode = 'data'`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(1200);
+  check('fake FB reconnect after expiry', await evaluate(`document.getElementById('fb-status').textContent.includes('Test User')`));
+  await evaluate(`document.getElementById('fb-disconnect-btn').click()`);
+  await sleep(500);
+  check('FB disconnect clears session token + status', await evaluate(`window.sessionStorage.getItem('fgp-fb-session-v1') === null && document.getElementById('fb-status').textContent === 'Not connected'`));
+
+  // Review edge cases: denied login, missing scope, pagination, App ID changes, stale boot
+  await evaluate(`window.__fbLoginMode = 'denied'`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(800);
+  check('denied login: not connected + sync disabled + toast', await evaluate(`document.getElementById('fb-status').textContent === 'Not connected' && document.getElementById('fb-sync-btn').disabled === true && document.getElementById('toast').textContent.includes('was not completed')`));
+  await evaluate(`window.__fbLoginMode = 'ok'`);
+
+  await evaluate(`window.__fbLoginMode = 'noscope'; window.__fbGroupsMode = 'data';`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(1500);
+  check('missing groups scope: result carries Disconnect guidance', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('Groups permission was not granted. Disconnect') && document.getElementById('fb-status').textContent.includes('Test User')`));
+  await evaluate(`window.__fbLoginMode = 'ok'`);
+  await evaluate(`document.getElementById('fb-disconnect-btn').click()`);
+  await sleep(400);
+
+  await evaluate(`window.__fbGroupsMode = 'paged'`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(1500);
+  check('two-page sync merges page 2 groups', await evaluate(`document.getElementById('group-list').textContent.includes('Page Two') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '555000333')`));
+
+  await evaluate(`window.__fbBeforeCount = JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length`);
+  await evaluate(`window.__fbGroupsMode = 'page2error'`);
+  await evaluate(`document.getElementById('fb-sync-btn').click()`);
+  await sleep(1200);
+  check('page-2 190: no half-merge, session cleared', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('session expired') && document.getElementById('fb-status').textContent === 'Not connected' && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length === window.__fbBeforeCount && !JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '555000999')`));
+
+  await evaluate(`window.__fbGroupsMode = 'data'`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(1200);
+  await evaluate(`document.getElementById('fb-disconnect-btn').click()`);
+  await sleep(400);
+  await evaluate(`window.__fbGroupsMode = 'evilnext'`);
+  await evaluate(`document.getElementById('fb-connect-btn').click()`);
+  await sleep(1500);
+  check('evil paging.next origin not followed; page 1 still merges', await evaluate(`document.getElementById('group-list').textContent.includes('Evil Next Page') && document.getElementById('fb-sync-result').textContent.includes('returned') && document.getElementById('fb-status').textContent.includes('Test User')`));
+
+  await evaluate(`document.getElementById('fb-disconnect-btn').click()`);
+  await sleep(400);
+  await evaluate(`document.getElementById('fb-app-id').value = 'abc'`);
+  await evaluate(`document.getElementById('fb-save-app-id').click()`);
+  await sleep(300);
+  check('invalid App ID rejected, saved ID unchanged', await evaluate(`document.getElementById('toast').textContent.includes('does not look like') && JSON.parse(localStorage.getItem('fgp-state-v1')).fbAppId === '12345'`));
+  await evaluate(`document.getElementById('fb-app-id').value = '67890'`);
+  await evaluate(`document.getElementById('fb-save-app-id').click()`);
+  await sleep(300);
+  check('changed App ID saved + session reset', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).fbAppId === '67890' && window.sessionStorage.getItem('fgp-fb-session-v1') === null && document.getElementById('toast').textContent.includes('tap Connect Facebook')`));
+  await evaluate(`document.getElementById('fb-app-id').value = '12345'`);
+  await evaluate(`document.getElementById('fb-save-app-id').click()`);
+  await sleep(300);
+
+  await evaluate(`window.sessionStorage.setItem('fgp-fb-session-v1', JSON.stringify({ accessToken: 'stale-token', userID: '42', appId: '12345', grantedScopes: 'public_profile', name: 'Stale User', expiresAt: Date.now() + 3600000 }))`);
+  await reload();
+  let staleCleared = false;
+  for (let i = 0; i < 60 && !staleCleared; i++) {
+    staleCleared = await evaluate(`window.sessionStorage.getItem('fgp-fb-session-v1') === null`);
+    if (!staleCleared) await sleep(300);
+  }
+  check('boot with stale session + denied status clears session', staleCleared && await evaluate(`document.getElementById('fb-status').textContent === 'Not connected'`));
+
+  const inj = await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__FGP_TEST_SEAM = true; window.FB = { init() { throw new Error('blocked'); } };` });
+  await reload();
+  let blockedStatus = false;
+  for (let i = 0; i < 60 && !blockedStatus; i++) {
+    blockedStatus = await evaluate(`document.getElementById('fb-status').textContent.includes('could not check')`);
+    if (!blockedStatus) await sleep(300);
+  }
+  check('blocked SDK boot: could-not-check status, app still renders', blockedStatus && await evaluate(`!!document.getElementById('group-add-btn') && !!document.getElementById('post-text')`));
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: inj.identifier });
+  check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
+
+  results.forEach(r => console.log((r.ok ? 'PASS' : 'FAIL'), '-', r.name, r.extra ? '(' + r.extra + ')' : ''));
+  console.log('exceptions:', exceptions);
+  if (results.some(r => !r.ok)) process.exitCode = 1;
+} finally {
+  try { if (ws) ws.close(); } catch (e) {}
+  chrome.kill('SIGTERM'); server.close();
+  setTimeout(() => fs.rmSync(profile, { recursive: true, force: true }), 500);
+}

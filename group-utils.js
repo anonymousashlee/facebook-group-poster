@@ -153,6 +153,10 @@
     return list.some(function (s) { return typeof s === 'string' && s.trim() === scope; });
   }
 
+  function isValidFbAppId(id) {
+    return typeof id === 'string' && /^\d{5,20}$/.test(id.trim());
+  }
+
   function planCopyAttempts(opts) {
     var o = isPlainObject(opts) ? opts : {};
     var attempts = [];
@@ -204,6 +208,7 @@
     normalizeApiGroups: normalizeApiGroups,
     mergeSyncedGroups: mergeSyncedGroups,
     hasGrantedScope: hasGrantedScope,
+    isValidFbAppId: isValidFbAppId,
     planCopyAttempts: planCopyAttempts,
     firstPendingGroup: firstPendingGroup,
     progressSummary: progressSummary,
