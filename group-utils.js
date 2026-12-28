@@ -4,15 +4,14 @@
   function parseGroupRef(raw) {
     if (typeof raw !== 'string') return null;
     var s = raw.trim();
-    if (!s) return null;
-    var match = s.match(/groups\/([^/?#\s]+)/i);
-    if (match) {
-      var fbId = match[1];
-      try { fbId = decodeURIComponent(fbId); } catch (e) { /* keep raw segment */ }
-      return fbId ? { fbId: fbId } : null;
-    }
-    if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s)) return { fbId: s };
-    return null;
+    if (!s || /\s/.test(s)) return null;
+    var match = s.match(/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*facebook\.com\/groups\/([^/?#]+)/i)
+      || s.match(/^\/?groups\/([^/?#]+)/i)
+      || s.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\/?$/);
+    if (!match) return null;
+    var fbId = match[1];
+    try { fbId = decodeURIComponent(fbId); } catch (e) { /* keep raw segment */ }
+    return fbId ? { fbId: fbId } : null;
   }
 
   function buildGroupUrl(fbId) {
@@ -54,7 +53,7 @@
           uid: g.uid,
           name: (typeof g.name === 'string' && g.name.trim()) ? g.name : g.fbId,
           fbId: g.fbId,
-          url: (typeof g.url === 'string' && g.url) ? g.url : buildGroupUrl(g.fbId),
+          url: buildGroupUrl(g.fbId),
           enabled: g.enabled === undefined ? true : Boolean(g.enabled)
         });
       });
@@ -91,6 +90,15 @@
       media: media,
       delaySeconds: ALLOWED_DELAYS.indexOf(src.delaySeconds) !== -1 ? src.delaySeconds : 30
     };
+  }
+
+  function planCopyAttempts(opts) {
+    var o = isPlainObject(opts) ? opts : {};
+    var attempts = [];
+    if (o.allowCombined && o.hasPhoto && o.hasClipboardItem) attempts.push('combined');
+    if (o.hasWriteText) attempts.push('text');
+    attempts.push('textarea', 'manual');
+    return attempts;
   }
 
   function firstPendingGroup(groups, records) {
@@ -132,6 +140,7 @@
     composePostText: composePostText,
     mediaKind: mediaKind,
     normalizeState: normalizeState,
+    planCopyAttempts: planCopyAttempts,
     firstPendingGroup: firstPendingGroup,
     progressSummary: progressSummary,
     createUid: createUid

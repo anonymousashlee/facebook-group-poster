@@ -29,8 +29,10 @@
   function saveState(nextState) {
     try {
       window.localStorage.setItem(STATE_KEY, JSON.stringify(nextState || state));
+      return true;
     } catch (e) {
       showToast('Could not save on this device (storage full or blocked). Your post is still on screen — copy it before leaving.');
+      return false;
     }
   }
 
@@ -325,11 +327,11 @@
       enabled: true
     };
     state.groups.push(group);
-    saveState();
+    var savedGroup = saveState();
     if (groupNameEl) groupNameEl.value = '';
     if (groupUrlEl) groupUrlEl.value = '';
     renderGroups();
-    showToast('Added "' + name + '"');
+    if (savedGroup) showToast('Added "' + name + '"');
   }
 
   if (groupAddBtnEl) groupAddBtnEl.addEventListener('click', addGroupFromInputs);
@@ -466,14 +468,28 @@
         grow.appendChild(metaEl);
         row.appendChild(grow);
 
-        var chip = document.createElement('span');
+        var chip;
         if (!g.enabled) {
+          chip = document.createElement('span');
           chip.className = 'chip';
           chip.textContent = 'Not in round';
         } else if (rec) {
-          chip.className = 'chip chip-' + rec.status;
-          chip.textContent = rec.status === 'posted' ? 'Posted' : rec.status === 'pending' ? 'Pending' : 'Skipped';
+          var statusLabel = rec.status === 'posted' ? 'Posted' : rec.status === 'pending' ? 'Pending' : 'Skipped';
+          chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'chip chip-' + rec.status + ' chip-btn';
+          chip.textContent = statusLabel;
+          chip.title = 'Tap to clear this mark';
+          chip.setAttribute('aria-label', 'Clear ' + statusLabel + ' mark for ' + g.name);
+          chip.addEventListener('click', function () {
+            if (!window.confirm('Clear the ' + statusLabel.toLowerCase() + ' mark for ' + g.name + '? It will go back to unmarked in this round.')) return;
+            delete state.records[g.uid];
+            var savedUndo = saveState();
+            renderQueue();
+            if (savedUndo) showToast(g.name + ' is unmarked — you can mark it again.');
+          });
         } else {
+          chip = document.createElement('span');
           chip.className = 'chip';
           chip.textContent = g === current ? 'Up next' : 'Not done';
         }
@@ -499,7 +515,7 @@
     return ok;
   }
 
-  function copyPostText() {
+  function copyPostText(allowCombined) {
     var text = U.composePostText(state.postText, state.postLink);
     if (!text) {
       showToast('Add a post text or a photo/video link in Compose first.');
@@ -508,7 +524,17 @@
       return Promise.resolve(false);
     }
 
+    var attempts = U.planCopyAttempts({
+      allowCombined: !!allowCombined,
+      hasPhoto: state.media.filter(function (m) { return m.kind === 'image'; }).length > 0,
+      hasClipboardItem: typeof ClipboardItem !== 'undefined' && !!(navigator.clipboard && typeof navigator.clipboard.write === 'function'),
+      hasWriteText: !!(navigator.clipboard && typeof navigator.clipboard.writeText === 'function')
+    });
+
     var tryCombined = function () {
+      if (attempts[0] !== 'combined') {
+        return Promise.reject(new Error('Combined copy not planned for this action'));
+      }
       if (typeof ClipboardItem === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.write !== 'function') {
         return Promise.reject(new Error('ClipboardItem unavailable'));
       }
@@ -549,7 +575,8 @@
 
   if (btnCopyOnlyEl) {
     btnCopyOnlyEl.addEventListener('click', function () {
-      copyPostText().then(function (ok) {
+      // Text-guaranteed path: never the combined ClipboardItem write.
+      copyPostText(false).then(function (ok) {
         if (ok) showToast('Post copied — paste it into the group composer.');
       });
     });
@@ -559,12 +586,12 @@
     btnCopyOpenEl.addEventListener('click', function () {
       var group = currentGroup();
       if (!group) return;
-      copyPostText().then(function (ok) {
+      copyPostText(true).then(function (ok) {
         if (!ok) return;
-        var opened = window.open(group.url, '_blank', 'noopener');
+        var opened = window.open(group.url, '_blank');
         showToast(opened
-          ? 'Post copied — paste it in the group, attach your photos/video, then tap Post in Facebook.'
-          : 'Post copied — popup was blocked, tap "Open group in Facebook" to continue.');
+          ? 'Copied — in Facebook, paste and check your text/link is there, attach photos/video if needed, then tap Post.'
+          : 'Copied — if Facebook did not open, tap "Open group in Facebook".');
       });
     });
   }
@@ -573,10 +600,10 @@
     var group = currentGroup();
     if (!group) return;
     state.records[group.uid] = { status: status, at: new Date().toISOString() };
-    saveState();
+    var savedStatus = saveState();
     renderQueue();
     startDelayHint();
-    showToast('Saved: ' + group.name + ' — ' + label + '.');
+    if (savedStatus) showToast('Saved: ' + group.name + ' — ' + label + '.');
   }
   if (btnPostedEl) btnPostedEl.addEventListener('click', function () { markStatus('posted', 'Posted'); });
   if (btnPendingEl) btnPendingEl.addEventListener('click', function () { markStatus('pending', 'Pending approval'); });
@@ -597,11 +624,11 @@
     btnResetRoundEl.addEventListener('click', function () {
       if (!window.confirm('Clear all Posted / Pending / Skipped marks and start the round again?')) return;
       state.records = {};
-      saveState();
+      var savedReset = saveState();
       stopDelayHint();
       if (delayHintEl) delayHintEl.textContent = '';
       renderQueue();
-      showToast('New round started — all groups are unmarked.');
+      if (savedReset) showToast('New round started — all groups are unmarked.');
     });
   }
 
@@ -610,9 +637,9 @@
       if (!window.confirm('Delete the saved photos/videos from this app? Your text and link stay.')) return;
       mediaClearAll().then(function () {
         state.media = [];
-        saveState();
+        var savedMedia = saveState();
         renderMedia();
-        showToast('Saved photos/videos deleted from this app.');
+        if (savedMedia) showToast('Saved photos/videos deleted from this app.');
       }).catch(function () {
         showToast('Could not delete the saved media on this device. Try again from this browser.');
       });

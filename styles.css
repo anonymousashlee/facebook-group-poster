@@ -158,6 +158,8 @@ textarea { min-height: 130px; resize: vertical; }
 .chip-posted { background: #dcf2e3; color: var(--green); }
 .chip-pending { background: #fdf0d5; color: var(--amber); }
 .chip-skipped { background: #e8eaed; color: var(--grey); }
+.chip-btn { font: inherit; border: 0; cursor: pointer; text-decoration: underline dotted; }
+.chip-btn:focus-visible { outline: 3px solid rgba(24, 119, 242, 0.45); outline-offset: 2px; }
 
 .progress-text { font-weight: 600; margin: 4px 0 8px; }
 .progress-bar { height: 10px; background: #e8eaed; border-radius: 999px; overflow: hidden; }
