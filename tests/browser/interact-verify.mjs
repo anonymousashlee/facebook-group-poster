@@ -104,7 +104,7 @@ try {
       document.head.appendChild(s);
     }
     window.__FGP_TEST_SEAM = true;
-    const fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+    const fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email', expiresIn: 3600 };
     const fakeFB = {
       init() {},
       login(cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
@@ -128,7 +128,7 @@ try {
   const bootSeam = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.__FGP_TEST_SEAM = true;
     (function () {
-      var fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+      var fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email', expiresIn: 3600 };
       window.FB = {
         init: function () {},
         login: function (cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
@@ -164,7 +164,7 @@ try {
   const connectSeam = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.__FGP_TEST_SEAM = true;
     (function () {
-      var fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+      var fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email', expiresIn: 3600 };
       window.FB = {
         init: function () {},
         login: function (cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
@@ -333,10 +333,11 @@ try {
       document.head.appendChild(s);
     }
     window.__FGP_TEST_SEAM = true;
-    const fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+    const fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email', expiresIn: 3600 };
     const fakeFB = {
       init() {},
-      login(cb) {
+      login(cb, opts) {
+        window.__fbLoginScope = opts && opts.scope;
         if (window.__fbLoginMode === 'denied') { cb({ status: 'not_authorized', authResponse: null }); return; }
         if (window.__fbLoginMode === 'noscope') { cb({ status: 'connected', authResponse: Object.assign({}, fakeAuth, { grantedScopes: 'public_profile,email' }) }); return; }
         cb({ status: 'connected', authResponse: fakeAuth });
@@ -353,6 +354,7 @@ try {
   const fbStored = await evaluate(`JSON.stringify(JSON.parse(localStorage.getItem('fgp-state-v1')).groups.map(g => g.fbId))`);
   check('fake FB connect: connected status + synced groups merged', await evaluate(`document.getElementById('fb-status').textContent.includes('Test User') && document.getElementById('group-list').textContent.includes('Synced Cars') && document.getElementById('group-list').textContent.includes('Synced Bikes')`), fbStored);
   check('fake FB connect: last-synced recorded', await evaluate(`!document.getElementById('fb-last-sync').textContent.includes('never') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '555000111')`), fbStored);
+  check('FB login requests only public_profile,email (groups scope unavailable)', await evaluate(`window.__fbLoginScope === 'public_profile,email'`), await evaluate(`String(window.__fbLoginScope)`));
 
   await evaluate(`window.__fbGroupsMode = 'empty'`);
   await evaluate(`document.getElementById('fb-sync-btn').click()`);
@@ -382,7 +384,7 @@ try {
   await evaluate(`window.__fbLoginMode = 'noscope'; window.__fbGroupsMode = 'data';`);
   await evaluate(`document.getElementById('fb-connect-btn').click()`);
   await sleep(1500);
-  check('missing groups scope: result carries Disconnect guidance', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('Groups permission was not granted. Disconnect') && document.getElementById('fb-status').textContent.includes('Test User')`));
+  check('sync without groups scope: groups returned, no misleading permission guidance', await evaluate(`document.getElementById('fb-sync-result').textContent.includes('groups returned') && !document.getElementById('fb-sync-result').textContent.includes('Groups permission was not granted') && document.getElementById('fb-status').textContent.includes('Test User')`), await evaluate(`document.getElementById('fb-sync-result').textContent`));
   await evaluate(`window.__fbLoginMode = 'ok'`);
   await evaluate(`document.getElementById('fb-disconnect-btn').click()`);
   await sleep(400);

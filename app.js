@@ -678,7 +678,8 @@
   }
 
   /* ---- Facebook Login + group sync ---- */
-  var FB_GROUP_SCOPE = 'groups_access_member_info';
+  // Only grantable scopes are requested: groups_access_member_info needs a separate
+  // Groups use case + Meta review and is rejected as invalid on a plain login app.
   var FB_SDK_VERSION = 'v27.0';
   var FB_SESSION_KEY = 'fgp-fb-session-v1';
   var fbSession = null;
@@ -834,7 +835,7 @@
 
   function fbLogin() {
     return withSdkCallback(function (cb) {
-      window.FB.login(cb, { scope: 'public_profile,email,' + FB_GROUP_SCOPE });
+      window.FB.login(cb, { scope: 'public_profile,email' });
     }, 120000, { status: 'unknown' });
   }
 
@@ -945,13 +946,11 @@
       renderGroups();
       renderQueue();
       renderFbStatus();
-      var scopeNote = (!U.hasGrantedScope(session.grantedScopes || '', FB_GROUP_SCOPE))
-        ? ' Groups permission was not granted. Disconnect, then Connect again and allow the groups permission if Facebook offers it.' : '';
       var result;
       if (merged.returned === 0) {
         result = 'Facebook returned 0 groups. Meta only returns groups created by this app with this API, so your joined groups may not be listed — groups you added manually are untouched.';
       } else {
-        result = merged.returned + ' groups returned · ' + merged.added + ' new · ' + merged.updated + ' updated.' + scopeNote;
+        result = merged.returned + ' groups returned · ' + merged.added + ' new · ' + merged.updated + ' updated.';
       }
       if (!savedSync) result += ' Could not save on this device.';
       setSyncResult(result);
@@ -971,7 +970,7 @@
         setSyncResult('Facebook session expired — tap Connect Facebook again.');
       } else if (code === 10) {
         renderFbStatus();
-        setSyncResult("Facebook did not grant the groups permission. Disconnect, then Connect again and allow the groups permission if Facebook offers it — but Meta only returns groups created by this app with this API.");
+        setSyncResult('Facebook did not allow the groups request. Meta only returns groups created by this app with this API — use Import from your groups page to add all your joined groups.');
       } else {
         renderFbStatus();
         var msg = String((err && err.message) || 'Unknown error').slice(0, 180);
