@@ -57,6 +57,7 @@ try {
 
   // Facebook welcome (first-visit login option)
   check('welcome: visible on fresh load', await evaluate(`!document.getElementById('fb-welcome').hidden`));
+  check('welcome: connect-to-facebook link opens facebook.com in a new tab', await evaluate(`(() => { const a = document.getElementById('fb-welcome-open-facebook'); return !!a && a.href === 'https://www.facebook.com/' && a.target === '_blank' && a.textContent.includes('Connect to Facebook'); })()`));
 
   await evaluate(`(() => { window.__origSetItemWelcome = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new Error('quota'); }; return true; })()`);
   await evaluate(`document.getElementById('fb-welcome-continue').click()`);

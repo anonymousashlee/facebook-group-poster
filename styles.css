@@ -172,6 +172,7 @@ textarea { min-height: 130px; resize: vertical; }
 }
 .fb-welcome h2 { margin: 0 0 8px; font-size: 1.1rem; }
 .fb-welcome p { margin: 0 0 8px; }
+.fb-welcome a.btn { text-decoration: none; }
 .fb-card {
   border: 1px solid #c9dcfb; background: #f8fbff;
   border-radius: 10px; padding: 12px 14px; margin-bottom: 18px;
