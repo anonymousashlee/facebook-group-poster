@@ -115,6 +115,42 @@ try {
   }
   check('welcome: login dismisses welcome even with 0 synced groups', welcomeLoginOk, await evaluate(`document.getElementById('fb-status').textContent`));
 
+  // Final-review fix: a session restored by the SDK at boot (empty sessionStorage,
+  // saved App ID, not dismissed) must hide the welcome; disconnect must not resurrect it.
+  const bootSeam = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.__FGP_TEST_SEAM = true;
+    (function () {
+      var fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+      window.FB = {
+        init: function () {},
+        login: function (cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
+        getLoginStatus: function (cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
+        logout: function (cb) { cb({}); }
+      };
+      var origFetch = window.fetch.bind(window);
+      window.fetch = function (url, opts) {
+        var u = String(url);
+        if (u.indexOf('graph.facebook.com') !== -1) {
+          var body = u.indexOf('/me/groups') !== -1 ? { data: [] } : (u.indexOf('/me') !== -1 ? { name: 'Test User' } : {});
+          return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+        return origFetch(url, opts);
+      };
+    })();
+  ` });
+  await evaluate(`(() => { window.sessionStorage.removeItem('fgp-fb-session-v1'); localStorage.setItem('fgp-state-v1', JSON.stringify({ fbAppId: '12345' })); return true; })()`);
+  await reload();
+  let sdkRestored = false;
+  for (let i = 0; i < 25 && !sdkRestored; i++) {
+    sdkRestored = await evaluate(`document.getElementById('fb-status').textContent.includes('Test User')`);
+    if (!sdkRestored) await sleep(200);
+  }
+  check('welcome: SDK-restored session at boot hides welcome', sdkRestored && await evaluate(`document.getElementById('fb-welcome').hidden === true`), await evaluate(`document.getElementById('fb-status').textContent`));
+  await evaluate(`document.getElementById('fb-disconnect-btn').click()`);
+  await sleep(400);
+  check('welcome: disconnect after SDK boot does not resurrect welcome', await evaluate(`document.getElementById('fb-status').textContent === 'Not connected' && document.getElementById('fb-welcome').hidden === true`), await evaluate(`document.getElementById('fb-status').textContent`));
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: bootSeam.identifier });
+
   // Clean up welcome fake-login state so the checks below start as on a fresh profile
   await evaluate(`(() => { window.sessionStorage.removeItem('fgp-fb-session-v1'); localStorage.removeItem('fgp-state-v1'); return true; })()`);
   await reload();

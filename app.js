@@ -1110,6 +1110,8 @@
         }
         fbUnverified = false;
         saveSession(session);
+        // Restored connected session: dismiss welcome (fn hoisted; el bound in sync boot pass).
+        dismissFbWelcome();
         return graphGet('/me?fields=name', session.accessToken).then(function (me) {
           if (bootGen !== fbGeneration) return null;
           if (me && me.name) { session.name = me.name; saveSession(session); }
