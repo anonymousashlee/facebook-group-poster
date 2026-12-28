@@ -238,6 +238,7 @@ try {
   await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
   await sleep(300);
   check('queue current group + progress', await evaluate(`document.getElementById('queue-current').textContent.includes('Test Deals') && document.getElementById('progress-text').textContent.includes('0 of 1 done')`));
+  check('queue: not-on-timeline note visible', await evaluate(`document.getElementById('queue-timeline-note')?.textContent.includes('not on your timeline')`));
   check('open-group fallback link visible with href', await evaluate(`(() => { const a = document.getElementById('group-open-link'); return !a.hidden && a.href.includes('groups/123456789'); })()`));
   const shot = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(os.tmpdir(), 'fgp-verify-queue-390.png'), Buffer.from(shot.data, 'base64'));

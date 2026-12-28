@@ -18,7 +18,10 @@ For the groups **you are a member of** (not just groups you admin).
    name if you like, and tick the groups to include in this round.
 3. **Queue** — Tap **Copy & open group**. The post text (plus your
    link) goes to the clipboard and the group opens in Facebook.
-   Paste it, attach the same photos/video, and post. Return here and
+   Paste it, attach the same photos/video, and post — each post
+   appears only inside that group, not on your personal timeline
+   (in Facebook's composer, don't share it to your profile).
+   Return here and
    tap **Posted**, **Pending approval**, or **Skipped**. A suggested
    wait between groups (30s by default, changeable) is shown as a
    hint — it never locks you out.
