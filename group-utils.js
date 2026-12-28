@@ -100,12 +100,12 @@
   var RESERVED_GROUP_IDS = ['joins', 'feed', 'search', 'discover', 'create'];
 
   function isReservedGroupId(fbId) {
-    return typeof fbId === 'string' && RESERVED_GROUP_IDS.indexOf(fbId) !== -1;
+    return typeof fbId === 'string' && RESERVED_GROUP_IDS.indexOf(fbId.toLowerCase()) !== -1;
   }
 
   function dedupeApiEntries(list, filterReserved) {
     var out = [];
-    var seen = {};
+    var seen = Object.create(null);
     if (!Array.isArray(list)) return out;
     list.forEach(function (e) {
       if (!isPlainObject(e)) return;
@@ -116,7 +116,8 @@
       if (!fbId || seen[fbId]) return;
       if (filterReserved && isReservedGroupId(fbId)) return;
       seen[fbId] = true;
-      var name = (typeof e.name === 'string' && e.name.trim()) ? e.name.trim() : fbId;
+      var rawName = (typeof e.name === 'string') ? e.name.replace(/\s+/g, ' ').trim().slice(0, 200).trim() : '';
+      var name = rawName || fbId;
       out.push({ fbId: fbId, name: name });
     });
     return out;
@@ -142,8 +143,9 @@
         added++;
       } else {
         var g = groups[idx];
-        if (g.name !== f.name) updated++;
-        groups[idx] = { uid: g.uid, name: f.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled, notInLastSync: false };
+        var matchedName = (f.name === f.fbId) ? g.name : f.name;
+        if (matchedName !== g.name) updated++;
+        groups[idx] = { uid: g.uid, name: matchedName, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled, notInLastSync: false };
       }
     });
     return { groups: groups, returned: valid.length, added: added, updated: updated };
@@ -153,7 +155,7 @@
     var groups = Array.isArray(existing) ? existing.slice() : [];
     var uidFn = typeof makeUid === 'function' ? makeUid : createUid;
     var valid = dedupeApiEntries(imported, true);
-    var foundIds = {};
+    var foundIds = Object.create(null);
     valid.forEach(function (f) { foundIds[f.fbId] = true; });
     var added = 0;
     var updated = 0;
@@ -167,8 +169,9 @@
         added++;
       } else {
         var g = groups[idx];
-        if (g.name !== f.name) updated++;
-        groups[idx] = { uid: g.uid, name: f.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled, notInLastSync: false };
+        var matchedName = (f.name === f.fbId) ? g.name : f.name;
+        if (matchedName !== g.name) updated++;
+        groups[idx] = { uid: g.uid, name: matchedName, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled, notInLastSync: false };
       }
     });
     var missing = 0;
@@ -196,11 +199,11 @@
   function extractGroupsFromText(text) {
     if (typeof text !== 'string' || !text) return [];
     var out = [];
-    var seen = {};
-    var re = /(?:https?:\/\/)?(?:[a-z0-9-]+\.)*facebook\.com\/groups\/([^/?#\s"'<>]+)/gi;
+    var seen = Object.create(null);
+    var re = /(?:^|[\s"'<(\[])((?:https?:\/\/)?(?:[a-z0-9-]+\.)*facebook\.com\/groups\/([^/?#\s"'<>]+))/gi;
     var m;
     while ((m = re.exec(text)) !== null) {
-      var fbId = m[1];
+      var fbId = m[2];
       try { fbId = decodeURIComponent(fbId); } catch (e) { /* keep raw segment */ }
       if (!fbId || seen[fbId] || isReservedGroupId(fbId)) continue;
       seen[fbId] = true;
@@ -260,6 +263,11 @@
   function createUid() {
     if (global.crypto && typeof global.crypto.randomUUID === 'function') {
       return global.crypto.randomUUID();
+    }
+    if (global.crypto && typeof global.crypto.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      global.crypto.getRandomValues(bytes);
+      return Array.from(bytes).map(function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
     }
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }

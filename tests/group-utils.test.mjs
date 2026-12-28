@@ -209,3 +209,21 @@ test('extractGroupsFromText finds facebook group URLs only', () => {
   assert.deepEqual(U.extractGroupsFromText(text), [{ fbId: '111', name: '111' }, { fbId: '222', name: '222' }]);
   assert.deepEqual(U.extractGroupsFromText(null), []);
 });
+test('mergeImportedGroups keeps custom name when imported name is the fbId placeholder', () => {
+  const existing = [{ uid: 'u1', name: 'Pune Deals', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: true, notInLastSync: false }];
+  const r = U.mergeImportedGroups(existing, [{ fbId: '111', name: '111' }], U.createUid);
+  assert.equal(r.groups[0].name, 'Pune Deals');
+  assert.equal(r.updated, 0);
+  assert.equal(r.found, 1);
+});
+test('normalizeApiGroups caps and collapses imported names', () => {
+  const long = '  A\n  B\t ' + 'x'.repeat(250);
+  const out = U.normalizeApiGroups([{ id: '111', name: long }]);
+  assert.ok(out[0].name.length <= 200);
+  assert.ok(!out[0].name.includes('\n'));
+  assert.ok(out[0].name.startsWith('A B'));
+});
+test('extractGroupsFromText rejects lookalike hosts, reserved case variants, imports prototype-named slugs', () => {
+  const text = 'evilfacebook.com/groups/111 https://example.com/facebook.com/groups/555 facebook.com/groups/constructor facebook.com/groups/toString facebook.com/groups/JOINS';
+  assert.deepEqual(U.extractGroupsFromText(text), [{ fbId: 'constructor', name: 'constructor' }, { fbId: 'toString', name: 'toString' }]);
+});

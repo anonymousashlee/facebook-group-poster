@@ -86,9 +86,10 @@
       <h3 class="fb-card-title">Import all my groups from Facebook page</h3>
       <p id="page-last-sync" class="hint">Last imported: never</p>
       <ol class="page-sync-steps">
+        <li>Install the sync bookmarklet once (steps below).</li>
         <li>Tap <strong>Open Your Groups</strong> (you stay logged into Facebook in that tab).</li>
         <li>On that page, tap your <strong>sync bookmarklet</strong> once and wait for its confirmation.</li>
-        <li>Come back to this tab — imported groups appear ticked below.</li>
+        <li>Come back to this tab — new groups appear ticked below; tick choices for groups already listed are kept.</li>
       </ol>
       <div class="fb-actions">
         <button type="button" id="page-open-fb-btn" class="btn btn-primary">Open Your Groups page</button>
@@ -100,7 +101,7 @@
         <p><strong>iPhone Safari:</strong> tap Copy bookmarklet code → Share → Add Bookmark → edit the bookmark → replace its URL with the copied code. Then open facebook.com/groups/joins in Safari and tap the bookmark.</p>
       </details>
       <label for="page-paste-box">Paste bookmarklet JSON, page HTML, or group links</label>
-      <div id="page-paste-box" class="paste-box" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Paste here (after using the bookmarklet, or copy the Your Groups page and paste)"></div>
+      <div id="page-paste-box" class="paste-box" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Paste bookmarklet JSON, page HTML, or group links" data-placeholder="Paste here (after using the bookmarklet, or copy the Your Groups page and paste)"></div>
       <button type="button" id="page-import-btn" class="btn btn-secondary">Import pasted groups</button>
       <p id="page-import-result" class="fb-result" aria-live="polite"></p>
     </div>

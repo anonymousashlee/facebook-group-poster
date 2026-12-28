@@ -296,19 +296,44 @@ try {
   await sleep(300);
   check('wrong-nonce message ignored', await evaluate(`!JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '999000')`));
 
+  const pendingNow1 = await evaluate(`JSON.parse(window.sessionStorage.getItem('fgp-page-sync-nonce')).nonce`);
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://evil.example', data: { type: 'fgp-groups-import', version: 1, nonce: ${JSON.stringify(pendingNow1)}, groups: [{ fbId: '999001', name: 'Wrong Origin' }] } })); true`);
+  await sleep(300);
+  check('wrong-origin message ignored even with correct nonce', await evaluate(`!JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '999001')`));
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 2, nonce: ${JSON.stringify(pendingNow1)}, groups: [{ fbId: '999002', name: 'Malformed Version' }] } })); true`);
+  await sleep(300);
+  check('malformed version message ignored', await evaluate(`!JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '999002')`));
+  await evaluate(`(() => { const p = JSON.parse(window.sessionStorage.getItem('fgp-page-sync-nonce')); p.expiresAt = Date.now() - 1000; window.sessionStorage.setItem('fgp-page-sync-nonce', JSON.stringify(p)); return true; })()`);
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 1, nonce: ${JSON.stringify(pendingNow1)}, groups: [{ fbId: '999003', name: 'Expired Nonce' }] } })); true`);
+  await sleep(300);
+  check('expired nonce message ignored', await evaluate(`!JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '999003')`));
+  await evaluate(`document.getElementById('page-open-fb-btn').click()`);
+  await sleep(300);
+
   await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
   await sleep(300);
-  await evaluate(`window.__postedUid = JSON.parse(localStorage.getItem('fgp-state-v1')).groups[0].uid`);
+  await evaluate(`window.__postedUid = JSON.parse(localStorage.getItem('fgp-state-v1')).groups[0]?.uid`);
   await evaluate(`document.getElementById('btn-posted').click()`);
   await sleep(300);
-  check('pre-import: posted record exists', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records[window.__postedUid].status === 'posted'`));
+  check('pre-import: posted record exists', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records[window.__postedUid]?.status === 'posted'`), await evaluate(`JSON.stringify({ progress: document.getElementById('progress-text').textContent, postedDisabled: document.getElementById('btn-posted').disabled, uid: window.__postedUid, enabled: JSON.parse(localStorage.getItem('fgp-state-v1')).groups.map(g => g.enabled) })`));
+
+  const beforeZeroState = await evaluate(`localStorage.getItem('fgp-state-v1')`);
+  const zeroNonce = await evaluate(`JSON.parse(window.sessionStorage.getItem('fgp-page-sync-nonce')).nonce`);
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 1, nonce: ${JSON.stringify(zeroNonce)}, groups: [] } })); true`);
+  await sleep(500);
+  const afterZeroState = await evaluate(`localStorage.getItem('fgp-state-v1')`);
+  check('zero-groups message changes nothing and keeps nonce', afterZeroState === beforeZeroState && await evaluate(`window.sessionStorage.getItem('fgp-page-sync-nonce') !== null && document.getElementById('page-import-result').textContent.includes('Found 0 groups')`));
 
   await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
-  const pageNonce = await evaluate(`JSON.parse(window.sessionStorage.getItem('fgp-page-sync-nonce')).nonce`);
+  const pageNonce = await evaluate(`JSON.parse(window.sessionStorage.getItem('fgp-page-sync-nonce') || 'null')?.nonce || ''`);
   await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 1, nonce: ${JSON.stringify(pageNonce)}, groups: [{ fbId: '777000111', name: 'Page Imported Cars' }, { fbId: '123456789', name: 'Test Deals' }] } })); true`);
   await sleep(800);
   check('correct-nonce message merges + clears nonce + unticks absent', await evaluate(`window.sessionStorage.getItem('fgp-page-sync-nonce') === null && document.getElementById('page-import-result').textContent.includes('groups found on Facebook page') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '777000111') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.filter(g => g.fbId === '555000111').every(g => g.enabled === false && g.notInLastSync === true)`));
-  check('page import preserves posted record', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records[window.__postedUid].status === 'posted'`));
+  check('page import preserves posted record', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records[window.__postedUid]?.status === 'posted'`));
+
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 1, nonce: ${JSON.stringify(pageNonce)}, groups: [{ fbId: '424242', name: 'Replay Should Not Add' }] } })); true`);
+  await sleep(400);
+  check('replayed correct-nonce message ignored', await evaluate(`!JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '424242')`));
 
   await evaluate(`(() => { const box = document.getElementById('page-paste-box'); box.focus(); const dt = new DataTransfer(); dt.setData('text/html', '<a href="https://www.facebook.com/groups/888000222/">Pasted Bikes</a><a href="/groups/joins/">Joins</a>'); dt.setData('text/plain', 'ignored'); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
   await sleep(200);
@@ -328,6 +353,40 @@ try {
   await evaluate(`document.getElementById('page-import-btn').click()`);
   await sleep(400);
   check('empty paste imports nothing', await evaluate(`document.getElementById('page-import-result').textContent.includes('No group links found')`) && (await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length`)) === beforeEmptyCount, String(beforeEmptyCount));
+
+  // Bookmarklet execution against a fake Your Groups DOM (iframe)
+  await evaluate(`(() => {
+    const frame = document.createElement('iframe');
+    frame.id = 'fake-fb-frame';
+    frame.style.display = 'none';
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write('<html><body>' +
+      '<a href="https://www.facebook.com/groups/111000/?ref=share">Fake Cars</a>' +
+      '<a href="/groups/222000/" aria-label="Fake Bikes"></a>' +
+      '<div><a href="/groups/333000/"></a>Parent Named Group\\nsecond line</div>' +
+      '<a href="/groups/JOINS/">Joins</a>' +
+      '<a href="https://www.facebook.com/groups/111000/">Dup Cars</a>' +
+      '</body></html>');
+    doc.close();
+    const w = frame.contentWindow;
+    w.location.hash = 'fgp-sync=TESTNONCE123';
+    w.__posted = null; w.__postedOrigin = null; w.__clip = ''; w.__alertMsg = '';
+    w.opener = { closed: false, postMessage: function (p, o) { w.__posted = p; w.__postedOrigin = o; } };
+    w.alert = function (m) { w.__alertMsg = String(m); };
+    w.scrollBy = function () {};
+    try { Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async t => { w.__clip = t; } }, configurable: true }); } catch (e) {}
+    return true;
+  })()`);
+  await evaluate(`document.getElementById('fake-fb-frame').contentWindow.eval(decodeURIComponent(window.__bmCode).slice('javascript:'.length))`);
+  let bmPosted = false;
+  for (let i = 0; i < 50 && !bmPosted; i++) {
+    bmPosted = await evaluate(`!!(document.getElementById('fake-fb-frame').contentWindow.__posted)`);
+    if (!bmPosted) await sleep(300);
+  }
+  check('bookmarklet fake-DOM run posts collected groups to app origin', bmPosted && await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; const ids = (w.__posted.groups || []).map(g => g.fbId); return w.__posted.nonce === 'TESTNONCE123' && w.__postedOrigin === window.location.origin && ids.join(',') === '111000,222000,333000' && w.__posted.groups[0].name === 'Fake Cars' && w.__posted.groups[1].name === 'Fake Bikes' && w.__posted.groups[2].name === 'Parent Named Group'; })()`));
+  check('bookmarklet always copies clipboard backup', await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; let ids = []; try { ids = JSON.parse(w.__clip).groups.map(g => g.fbId); } catch (e) {} return ids.join(',') === '111000,222000,333000' && w.__alertMsg.includes('Found 3 groups'); })()`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 

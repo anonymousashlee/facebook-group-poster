@@ -69,8 +69,8 @@ scraped server-side.
 4. On that page, tap your sync bookmarklet once and wait for its
    confirmation popup ("Found N groups…"), scrolling happens
    automatically.
-5. Switch back to the app tab — every found group is merged into
-   your list, ticked and ready.
+5. Switch back to the app tab — new groups are merged in ticked,
+   and tick choices for groups already listed are kept.
 
 **iPhone Safari:** copy the bookmarklet code in the app → Share →
 Add Bookmark → edit the bookmark and paste the code as its URL →

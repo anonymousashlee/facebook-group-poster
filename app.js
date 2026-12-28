@@ -26,12 +26,12 @@
     }
   }
 
-  function saveState(nextState) {
+  function saveState(nextState, failureMessage) {
     try {
       window.localStorage.setItem(STATE_KEY, JSON.stringify(nextState || state));
       return true;
     } catch (e) {
-      showToast('Could not save on this device (storage full or blocked). Your post is still on screen — copy it before leaving.');
+      showToast(failureMessage || 'Could not save on this device (storage full or blocked). Your post is still on screen — copy it before leaving.');
       return false;
     }
   }
@@ -264,6 +264,7 @@
       checkbox.addEventListener('change', function () {
         g.enabled = checkbox.checked;
         if (checkbox.checked) g.notInLastSync = false;
+        metaEl.textContent = 'facebook.com/groups/' + g.fbId + (g.notInLastSync ? ' · Not in last import' : '');
         saveState();
         if (typeof renderQueue === 'function') renderQueue();
       });
@@ -1158,15 +1159,21 @@
   }
 
   function loadPendingNonce() {
+    var raw = null;
+    try { raw = window.sessionStorage.getItem('fgp-page-sync-nonce'); } catch (e) { raw = null; }
+    if (raw !== null) {
+      // A stored entry (even expired) is authoritative over the memory mirror.
+      try {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.nonce && parsed.expiresAt > Date.now()) {
+          pendingPageNonce = parsed;
+          return parsed;
+        }
+      } catch (e) { /* fall through to clear */ }
+      clearPendingNonce();
+      return null;
+    }
     if (pendingPageNonce && pendingPageNonce.expiresAt > Date.now()) return pendingPageNonce;
-    try {
-      var raw = window.sessionStorage.getItem('fgp-page-sync-nonce');
-      var parsed = raw ? JSON.parse(raw) : null;
-      if (parsed && parsed.nonce && parsed.expiresAt > Date.now()) {
-        pendingPageNonce = parsed;
-        return parsed;
-      }
-    } catch (e) { /* fall through to clear */ }
     clearPendingNonce();
     return null;
   }
@@ -1184,20 +1191,28 @@
 
   function importPageGroups(imported) {
     var merged = U.mergeImportedGroups(state.groups, imported, U.createUid);
+    if (merged.found === 0) {
+      setPageResult('Found 0 groups — nothing changed. Try again, or paste the bookmarklet JSON / group links here.');
+      return false;
+    }
     state.groups = merged.groups;
     state.pageLastSyncAt = new Date().toISOString();
-    var savedImport = saveState();
+    var savedImport = saveState(null, 'Could not save imported groups on this device (storage full or blocked). Your imported list is on screen — copy group links before leaving.');
     renderGroups();
     renderQueue();
     renderPageSyncStatus();
+    lastPastedHtml = '';
+    lastPastedText = '';
     var result = merged.found + ' groups found on Facebook page · ' + merged.added + ' new · ' + merged.missing + ' not in this import.';
     if (!savedImport) result += ' Could not save on this device.';
     setPageResult(result);
     if (savedImport) showToast(result);
+    return true;
   }
 
   var PAGE_SYNC_BOOKMARKLET_SOURCE = [
     '(function(){',
+    'var APP_ORIGIN="__APP_ORIGIN__";',
     'var seen={},order=[],rounds=0,stable=0,last=-1;',
     'function collect(){',
     'var anchors=document.querySelectorAll("a[href*=\\"/groups/\\"]");',
@@ -1205,7 +1220,7 @@
     'var a=anchors[i],href=a.href||a.getAttribute("href")||"",m=href.match(/\\/groups\\/([^\\/?#]+)/);',
     'if(!m)continue;',
     'var fbId=m[1];try{fbId=decodeURIComponent(fbId);}catch(e){}',
-    'if(/^(joins|feed|search|discover|create)$/.test(fbId)||seen[fbId])continue;',
+    'if(/^(joins|feed|search|discover|create)$/i.test(fbId)||seen[fbId])continue;',
     'var name=(a.textContent||a.getAttribute("aria-label")||"").trim().replace(/\\s+/g," ");',
     'if(!name&&a.parentElement){var t=(a.parentElement.innerText||"").split("\\n")[0].trim();if(t&&t.length<120)name=t;}',
     'if(!name)name=fbId;',
@@ -1218,9 +1233,9 @@
     'function send(){',
     'var payload={type:"fgp-groups-import",version:1,nonce:fbNonce(),groups:order};',
     'var text=JSON.stringify(payload),how="copied";',
-    'if(window.opener&&!window.opener.closed){try{window.opener.postMessage(payload,"*");how="sent to the app tab";}catch(e){}}',
-    'if(how==="copied"){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).catch(function(){fallbackCopy(text);});}else{fallbackCopy(text);}}',
-    'alert("Found "+order.length+" groups — "+how+". Switch back to Group Poster.");',
+    'if(fbNonce()&&window.opener&&!window.opener.closed){try{window.opener.postMessage(payload,APP_ORIGIN);how="sent to the app tab if it is still open";}catch(e){}}',
+    'if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).catch(function(){fallbackCopy(text);});}else{fallbackCopy(text);}',
+    'alert("Found "+order.length+" groups — "+how+". If nothing appears in Group Poster, paste the copied JSON there.");',
     '}',
     'function step(){collect();if(order.length===last){stable++;}else{stable=0;}last=order.length;rounds++;if(stable>=3||rounds>=40){send();return;}window.scrollBy(0,Math.floor(window.innerHeight*0.9));setTimeout(step,450);}',
     'step();',
@@ -1228,7 +1243,7 @@
   ].join('\n');
 
   function bookmarkletCode() {
-    return 'javascript:' + encodeURIComponent(PAGE_SYNC_BOOKMARKLET_SOURCE);
+    return 'javascript:' + encodeURIComponent(PAGE_SYNC_BOOKMARKLET_SOURCE.replace('__APP_ORIGIN__', window.location.origin));
   }
 
   if (pageOpenFbBtnEl) {
@@ -1260,9 +1275,10 @@
     if (!data || typeof data !== 'object' || data.type !== 'fgp-groups-import' || data.version !== 1 || !Array.isArray(data.groups)) return;
     var pending = loadPendingNonce();
     if (!pending || data.nonce !== pending.nonce) return;
-    clearPendingNonce();
-    importPageGroups(data.groups);
+    if (importPageGroups(data.groups)) clearPendingNonce();
   });
+
+  var suppressPasteInputClear = false;
 
   if (pagePasteBoxEl) {
     pagePasteBoxEl.addEventListener('paste', function (ev) {
@@ -1270,12 +1286,42 @@
       if (!cd) return;
       try { lastPastedHtml = cd.getData('text/html') || ''; } catch (e) { lastPastedHtml = ''; }
       try { lastPastedText = cd.getData('text/plain') || ''; } catch (e) { lastPastedText = ''; }
+      // Never insert clipboard HTML into the live DOM: keep it only for DOMParser in parsePastedHtmlGroups.
+      ev.preventDefault();
+      var plain = lastPastedText || '';
+      if (!plain) return;
+      suppressPasteInputClear = true;
+      var inserted = false;
+      try { inserted = document.execCommand('insertText', false, plain); } catch (e) { inserted = false; }
+      if (!inserted) {
+        var sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          var range = sel.getRangeAt(0);
+          range.deleteContents();
+          var node = document.createTextNode(plain);
+          range.insertNode(node);
+          range.setStartAfter(node);
+          range.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } else {
+          pagePasteBoxEl.appendChild(document.createTextNode(plain));
+        }
+      }
+      suppressPasteInputClear = false;
+    });
+    pagePasteBoxEl.addEventListener('input', function (ev) {
+      if (suppressPasteInputClear) return;
+      if (ev.inputType && ev.inputType === 'insertFromPaste') return;
+      lastPastedHtml = '';
+      lastPastedText = '';
+      if (!(pagePasteBoxEl.textContent || '').trim()) pagePasteBoxEl.innerHTML = '';
     });
   }
 
   function parsePastedHtmlGroups(html) {
     var out = [];
-    var seen = {};
+    var seen = Object.create(null);
     try {
       var doc = new DOMParser().parseFromString(html, 'text/html');
       var anchors = doc.querySelectorAll('a[href]');
