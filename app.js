@@ -1263,7 +1263,7 @@
     '}',
     'function fbNonce(){var m=location.hash.match(/fgp-sync=([A-Za-z0-9_-]+)/);return m?m[1]:"";}',
     'function fallbackCopy(text){var ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");}catch(e){}ta.remove();}',
-    'function cleanName(n){n=(n||"").replace(/^Unread(?=\\S)/,"").trim();n=n.replace(/\\s*-?\\.\\d+[mhd]$/i,"").trim();n=n.replace(/[-.]\\s*$/,"").trim();return n;}',
+    'function cleanName(n){n=(n||"").replace(/^Unread(?=\\S)/,"").trim();n=n.replace(/\\s*-?\\s*Last active.*$/i,"").trim();n=n.replace(/\\s*-?\\.\\d+[mhd]$/i,"").trim();n=n.replace(/[-.]\\s*$/,"").trim();return n;}',
     'function isNotif(n){return /approved your post|reacted to your|commented on your/i.test(n);}',
     'function pickName(list){var clean=[];for(var i=0;i<list.length;i++){var c=cleanName(list[i]);if(c&&clean.indexOf(c)===-1)clean.push(c);}var good=clean.filter(function(n){return !isNotif(n);});var pool=good.length?good:clean;return pool.length?pool[0]:"";}',
     'function send(){',

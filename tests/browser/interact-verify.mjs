@@ -541,6 +541,7 @@ try {
       '<a href="/groups/444000/">UnreadSara Rao approved your post in Real Group Four.2h</a>' +
       '<a href="https://www.facebook.com/groups/444000/">Real Group Four</a>' +
       '<a href="/groups/555000/">UnreadTom Lee reacted to your photo in Only Notif Group.1h</a>' +
+      '<a href="/groups/666000/">Real SixLast active 2 hours ago</a>' +
       '</body></html>');
     doc.close();
     const w = frame.contentWindow;
@@ -558,10 +559,11 @@ try {
     bmPosted = await evaluate(`!!(document.getElementById('fake-fb-frame').contentWindow.__posted)`);
     if (!bmPosted) await sleep(300);
   }
-  check('bookmarklet fake-DOM run posts collected groups to app origin', bmPosted && await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; const ids = (w.__posted.groups || []).map(g => g.fbId); return w.__posted.nonce === 'TESTNONCE123' && w.__postedOrigin === window.location.origin && ids.join(',') === '111000,222000,333000,444000,555000' && w.__posted.groups[0].name === 'Fake Cars' && w.__posted.groups[1].name === 'Fake Bikes' && w.__posted.groups[2].name === 'Parent Named Group'; })()`));
+  check('bookmarklet fake-DOM run posts collected groups to app origin', bmPosted && await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; const ids = (w.__posted.groups || []).map(g => g.fbId); return w.__posted.nonce === 'TESTNONCE123' && w.__postedOrigin === window.location.origin && ids.join(',') === '111000,222000,333000,444000,555000,666000' && w.__posted.groups[0].name === 'Fake Cars' && w.__posted.groups[1].name === 'Fake Bikes' && w.__posted.groups[2].name === 'Parent Named Group'; })()`));
   check('bookmarklet prefers real name link over notification text', bmPosted && await evaluate(`(() => { const g = (document.getElementById('fake-fb-frame').contentWindow.__posted.groups || []).find(x => x.fbId === '444000'); return !!g && g.name === 'Real Group Four'; })()`), await evaluate(`JSON.stringify((document.getElementById('fake-fb-frame').contentWindow.__posted.groups||[]).find(x=>x.fbId==='444000')||null)`));
   check('bookmarklet cleans Unread prefix and time suffix when only notification text exists', bmPosted && await evaluate(`(() => { const g = (document.getElementById('fake-fb-frame').contentWindow.__posted.groups || []).find(x => x.fbId === '555000'); return !!g && g.name === 'Tom Lee reacted to your photo in Only Notif Group'; })()`), await evaluate(`JSON.stringify((document.getElementById('fake-fb-frame').contentWindow.__posted.groups||[]).find(x=>x.fbId==='555000')||null)`));
-  check('bookmarklet always copies clipboard backup', await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; let ids = []; try { ids = JSON.parse(w.__clip).groups.map(g => g.fbId); } catch (e) {} return ids.join(',') === '111000,222000,333000,444000,555000' && w.__alertMsg.includes('Found 5 groups'); })()`));
+  check('bookmarklet strips Last active suffix from group names', bmPosted && await evaluate(`(() => { const g = (document.getElementById('fake-fb-frame').contentWindow.__posted.groups || []).find(x => x.fbId === '666000'); return !!g && g.name === 'Real Six'; })()`), await evaluate(`JSON.stringify((document.getElementById('fake-fb-frame').contentWindow.__posted.groups||[]).find(x=>x.fbId==='666000')||null)`));
+  check('bookmarklet always copies clipboard backup', await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; let ids = []; try { ids = JSON.parse(w.__clip).groups.map(g => g.fbId); } catch (e) {} return ids.join(',') === '111000,222000,333000,444000,555000,666000' && w.__alertMsg.includes('Found 6 groups'); })()`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
