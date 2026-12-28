@@ -1013,8 +1013,7 @@
     });
   }
 
-  if (fbConnectBtnEl) {
-    fbConnectBtnEl.addEventListener('click', function () {
+  function startFacebookConnect() {
       if (fbConnecting) return;
       var appId = (fbAppIdEl && fbAppIdEl.value || '').trim();
       if (!appId) {
@@ -1043,6 +1042,7 @@
           }
           fbUnverified = false;
           saveSession(session);
+          dismissFbWelcome();
           return graphGet('/me?fields=name', session.accessToken).then(function (me) {
             if (me && me.name) { session.name = me.name; saveSession(session); }
             renderFbStatus();
@@ -1064,7 +1064,10 @@
           showToast('Could not load Facebook login (script blocked or network down). Manual group adding still works.');
         }
       });
-    });
+  }
+
+  if (fbConnectBtnEl) {
+    fbConnectBtnEl.addEventListener('click', startFacebookConnect);
   }
 
   if (fbDisconnectBtnEl) {
@@ -1356,6 +1359,54 @@
   }
 
   renderPageSyncStatus();
+
+  /* ---- Facebook welcome (first-visit login option) ---- */
+  var fbWelcomeEl = document.getElementById('fb-welcome');
+  var fbWelcomeConnectEl = document.getElementById('fb-welcome-connect');
+  var fbWelcomeContinueEl = document.getElementById('fb-welcome-continue');
+
+  function hideFbWelcome() {
+    if (fbWelcomeEl) fbWelcomeEl.hidden = true;
+  }
+
+  function dismissFbWelcome() {
+    state.fbWelcomeDismissed = true;
+    saveState(null, 'Could not remember that choice on this device.');
+    hideFbWelcome();
+  }
+
+  function renderFbWelcome() {
+    var show = U.shouldShowFbWelcome(state, !!(fbSession && fbSession.accessToken));
+    if (fbWelcomeEl) fbWelcomeEl.hidden = !show;
+  }
+
+  if (fbWelcomeConnectEl) {
+    fbWelcomeConnectEl.addEventListener('click', function () {
+      var savedAppId = (state.fbAppId || '').trim();
+      if (!savedAppId) {
+        switchTab('groups');
+        var setupHelpEl = document.getElementById('fb-setup-help');
+        if (setupHelpEl) setupHelpEl.open = true;
+        if (fbAppIdEl) {
+          fbAppIdEl.focus();
+          fbAppIdEl.scrollIntoView({ block: 'center' });
+        }
+        return;
+      }
+      if (fbAppIdEl) fbAppIdEl.value = savedAppId;
+      startFacebookConnect();
+    });
+  }
+
+  if (fbWelcomeContinueEl) {
+    fbWelcomeContinueEl.addEventListener('click', function () {
+      state.fbWelcomeDismissed = true;
+      var savedWelcome = saveState(null, 'Could not remember that choice on this device.');
+      if (savedWelcome) hideFbWelcome();
+    });
+  }
+
+  renderFbWelcome();
 
   renderQueue();
 })();

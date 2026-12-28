@@ -162,6 +162,16 @@ textarea { min-height: 130px; resize: vertical; }
 .chip-btn:focus-visible { outline: 3px solid rgba(24, 119, 242, 0.45); outline-offset: 2px; }
 
 [hidden] { display: none !important; }
+.fb-welcome {
+  background: var(--card);
+  border: 1px solid #c9dcfb;
+  border-radius: var(--radius);
+  max-width: 640px;
+  margin: 14px auto 0;
+  padding: 16px;
+}
+.fb-welcome h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.fb-welcome p { margin: 0 0 8px; }
 .fb-card {
   border: 1px solid #c9dcfb; background: #f8fbff;
   border-radius: 10px; padding: 12px 14px; margin-bottom: 18px;
