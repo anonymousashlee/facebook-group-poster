@@ -13,14 +13,16 @@ For the groups **you are a member of** (not just groups you admin).
 
 1. **Compose** — Write your text (optional), paste a photo/video/page
    link to share (optional; may be the whole post), and/or add up to
-   10 photos/videos. Picked media are shown as ordered thumbnails.
+   10 photos/videos. Picked media are shown as ordered thumbnails
+   with their filenames underneath.
 2. **Groups** — Paste each Facebook group link (or its id), give it a
    name if you like, and tick the groups to include in this round.
 3. **Queue** — Tap **Copy & open group**. The post text (plus your
    link) goes to the clipboard and the group opens in Facebook.
    Paste it, attach the same photos/video, and post — each post
    appears only inside that group, not on your personal timeline
-   (in Facebook's composer, don't share it to your profile).
+   (in Facebook's composer, don't share it to your profile). The
+   Queue card numbers the group you're on ("Group 2 of 5").
    Return here and
    tap **Posted**, **Pending approval**, or **Skipped**. A suggested
    wait between groups (30s by default, changeable) is shown as a
@@ -212,6 +214,12 @@ Automated/headless checks (run by the developer):
       reload, garbage group rejected / valid group added, queue
       progress + fallback link, mark Posted, mid-round reload,
       Reset round, Delete saved media — all pass, no JS errors.
+- [x] Polish checks: draft flushes on pagehide (no debounce tail
+      loss), welcome with an invalid saved App ID routes to Groups
+      setup, queue card "Group n of N", media filename captions,
+      40px media-remove targets, one toast naming every skipped
+      picker file, one-video hint shown with the first video, and
+      the delay hint is not a live region.
 
 Checks to run in your real browser + Facebook app (cannot be
 automated here):
