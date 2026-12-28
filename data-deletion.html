@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Data Deletion Instructions — Facebook Group Poster</title>
+<meta name="description" content="How to delete your data from Facebook Group Poster.">
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; background: #f0f2f5; color: #1c1e21; line-height: 1.5; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; }
+  ol, ul { padding-left: 22px; }
+  a { color: #1464d2; }
+  .updated { color: #65676b; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Data Deletion Instructions — Facebook Group Poster</h1>
+  <p class="updated">Last updated: December 29, 2026</p>
+
+  <p>Facebook Group Poster has no account system and no server database. Your post draft, group list, queue marks, saved photos/videos, and (if you connected Facebook) your session token are stored <strong>only in this browser on this device</strong>. There is no copy on our side to delete — deleting the data below removes it completely.</p>
+
+  <h2>In the app (quickest)</h2>
+  <ol>
+    <li>Open the app and go to the <strong>Groups</strong> tab. If you are connected, tap <strong>Disconnect</strong> — this clears the Facebook session token.</li>
+    <li>Go to the <strong>Queue</strong> tab and tap <strong>Delete saved photos/videos</strong> to remove the media copies stored in this browser.</li>
+  </ol>
+
+  <h2>Remove the draft, groups, and settings</h2>
+  <ol>
+    <li>Clear this site’s data in your browser for <code>anonymousashlee.github.io</code> — for example, in Chrome: Settings → Privacy and security → Third-party cookies → see site data → remove this site; in Safari: Settings → Privacy → Manage Website Data → remove this site.</li>
+    <li>Alternatively, on desktop you can open the browser console on this page and run: <code>localStorage.removeItem('fgp-state-v1'); sessionStorage.removeItem('fgp-fb-session-v1'); indexedDB.deleteDatabase('fgp-media-v1'); location.reload();</code>, then reload the page.</li>
+  </ol>
+  <p>Clearing site data deletes your saved draft, group list, ticks, queue marks, saved App ID, and media copies from this browser.</p>
+
+  <h2>Remove the app’s access from Facebook</h2>
+  <ol>
+    <li>On facebook.com, open <strong>Settings → Apps and websites</strong>.</li>
+    <li>Find <strong>Facebook Group Poster</strong> (Meta app “pandat”) and tap <strong>Remove</strong>.</li>
+  </ol>
+  <p>This revokes any token the app was given. Posts you already published inside Facebook groups are managed inside those groups on Facebook; this app cannot delete posts on Facebook for you.</p>
+
+  <h2>Questions</h2>
+  <p>See the <a href="privacy.html">Privacy Policy</a>, or reach the project through its GitHub repository: <a href="https://github.com/anonymousashlee/facebook-group-poster">github.com/anonymousashlee/facebook-group-poster</a>.</p>
+</main>
+</body>
+</html>

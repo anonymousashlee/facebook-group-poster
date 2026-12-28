@@ -128,6 +128,12 @@ iPhone path.
   They do not sync between browsers or devices, and clearing browser
   data deletes them. Use **Delete saved photos/videos** in the Queue
   tab to remove the media copies when a round is done.
+- **Privacy / data deletion pages:** `privacy.html` and
+  `data-deletion.html` (linked in the app footer when deployed) —
+  the URLs to enter in the Meta app's Basic settings
+  (`https://anonymousashlee.github.io/facebook-group-poster/privacy.html`
+  and `https://anonymousashlee.github.io/facebook-group-poster/data-deletion.html`),
+  with `icons/icon-1024.png` for the 1024×1024 app icon.
 
 ## Run it locally
 
