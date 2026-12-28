@@ -93,7 +93,8 @@
       fbAppId: typeof src.fbAppId === 'string' ? src.fbAppId.trim() : '',
       fbAutoSync: typeof src.fbAutoSync === 'boolean' ? src.fbAutoSync : true,
       fbLastSyncAt: typeof src.fbLastSyncAt === 'string' ? src.fbLastSyncAt : '',
-      pageLastSyncAt: typeof src.pageLastSyncAt === 'string' ? src.pageLastSyncAt : ''
+      pageLastSyncAt: typeof src.pageLastSyncAt === 'string' ? src.pageLastSyncAt : '',
+      fbWelcomeDismissed: src.fbWelcomeDismissed === true
     };
   }
 
@@ -225,6 +226,10 @@
     return typeof id === 'string' && /^\d{5,20}$/.test(id.trim());
   }
 
+  function shouldShowFbWelcome(state, hasSession) {
+    return isPlainObject(state) && state.fbWelcomeDismissed !== true && !hasSession;
+  }
+
   function planCopyAttempts(opts) {
     var o = isPlainObject(opts) ? opts : {};
     var attempts = [];
@@ -286,6 +291,7 @@
     extractGroupsFromText: extractGroupsFromText,
     hasGrantedScope: hasGrantedScope,
     isValidFbAppId: isValidFbAppId,
+    shouldShowFbWelcome: shouldShowFbWelcome,
     planCopyAttempts: planCopyAttempts,
     firstPendingGroup: firstPendingGroup,
     progressSummary: progressSummary,

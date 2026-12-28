@@ -39,7 +39,7 @@ test('createUid returns unique non-empty strings', () => {
 });
 test('normalizeState returns defaults for null/garbage', () => {
   const d = U.normalizeState(null);
-  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '', pageLastSyncAt: '' });
+  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '', pageLastSyncAt: '', fbWelcomeDismissed: false });
   assert.deepEqual(U.normalizeState('junk'), d);
   assert.deepEqual(U.normalizeState(42), d);
 });
@@ -226,4 +226,16 @@ test('normalizeApiGroups caps and collapses imported names', () => {
 test('extractGroupsFromText rejects lookalike hosts, reserved case variants, imports prototype-named slugs', () => {
   const text = 'evilfacebook.com/groups/111 https://example.com/facebook.com/groups/555 facebook.com/groups/constructor facebook.com/groups/toString facebook.com/groups/JOINS';
   assert.deepEqual(U.extractGroupsFromText(text), [{ fbId: 'constructor', name: 'constructor' }, { fbId: 'toString', name: 'toString' }]);
+});
+test('shouldShowFbWelcome matrix', () => {
+  assert.equal(U.shouldShowFbWelcome({}, false), true);
+  assert.equal(U.shouldShowFbWelcome({ fbWelcomeDismissed: true }, false), false);
+  assert.equal(U.shouldShowFbWelcome({}, true), false);
+  assert.equal(U.shouldShowFbWelcome(null, false), false);
+  assert.equal(U.shouldShowFbWelcome(undefined, false), false);
+});
+test('normalizeState preserves fbWelcomeDismissed true only', () => {
+  assert.equal(U.normalizeState({ fbWelcomeDismissed: true }).fbWelcomeDismissed, true);
+  assert.equal(U.normalizeState({ fbWelcomeDismissed: 'yes' }).fbWelcomeDismissed, false);
+  assert.equal(U.normalizeState({}).fbWelcomeDismissed, false);
 });
