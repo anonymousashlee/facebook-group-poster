@@ -162,7 +162,7 @@
     if (!mediaListEl) return Promise.resolve();
     mediaListEl.innerHTML = '';
     var videoCount = state.media.filter(function (m) { return m.kind === 'video'; }).length;
-    if (mediaNoteEl) mediaNoteEl.hidden = videoCount <= 1;
+    if (mediaNoteEl) mediaNoteEl.hidden = videoCount === 0;
 
     var chain = Promise.resolve();
     state.media.forEach(function (ref, idx) {
@@ -199,6 +199,12 @@
           }
           item.appendChild(thumb);
 
+          var caption = document.createElement('div');
+          caption.className = 'media-name';
+          caption.textContent = ref.name;
+          caption.title = ref.name;
+          item.appendChild(caption);
+
           var removeBtn = document.createElement('button');
           removeBtn.type = 'button';
           removeBtn.className = 'media-remove';
@@ -226,6 +232,7 @@
       mediaInputEl.value = '';
       var chain = Promise.resolve();
       var capToastShown = false;
+      var failedNames = [];
       files.forEach(function (file) {
         chain = chain.then(function () {
           if (state.media.length >= MEDIA_LIMIT) {
@@ -237,7 +244,7 @@
           }
           var kind = U.mediaKind(file.type);
           if (!kind) {
-            showToast('Skipped "' + file.name + '" — Facebook posts here support photos and videos only.');
+            failedNames.push(file.name);
             return null;
           }
           var uid = U.createUid();
@@ -245,11 +252,18 @@
             state.media.push({ uid: uid, name: file.name, kind: kind, mime: file.type, size: file.size });
             saveState();
           }).catch(function () {
-            showToast('Could not save "' + file.name + '" on this device. Your text/link post is unchanged.');
+            failedNames.push(file.name);
           });
         });
       });
-      chain.then(function () { renderMedia(); });
+      chain.then(function () {
+        renderMedia();
+        if (failedNames.length) {
+          var shown = failedNames.slice(0, 3).map(function (n) { return '"' + n + '"'; }).join(', ');
+          if (failedNames.length > 3) shown += ' and ' + (failedNames.length - 3) + ' more';
+          showToast('Could not add ' + shown + ' — only photos and videos that save on this device can be attached. Your text/link post is unchanged.');
+        }
+      });
     });
   }
 
@@ -443,7 +457,8 @@
         name.textContent = current.name;
         var meta = document.createElement('div');
         meta.className = 'queue-meta';
-        meta.textContent = 'facebook.com/groups/' + current.fbId;
+        var ordinal = U.queueOrdinal(state.groups, state.records);
+        meta.textContent = 'facebook.com/groups/' + current.fbId + (ordinal ? ' · Group ' + ordinal.position + ' of ' + ordinal.total : '');
         msg.appendChild(label);
         msg.appendChild(name);
         msg.appendChild(meta);

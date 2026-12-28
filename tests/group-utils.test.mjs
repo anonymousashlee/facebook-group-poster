@@ -239,3 +239,16 @@ test('normalizeState preserves fbWelcomeDismissed true only', () => {
   assert.equal(U.normalizeState({ fbWelcomeDismissed: 'yes' }).fbWelcomeDismissed, false);
   assert.equal(U.normalizeState({}).fbWelcomeDismissed, false);
 });
+test('queueOrdinal numbers the current group among enabled groups', () => {
+  const groups = [
+    { uid: 'a', enabled: true },
+    { uid: 'b', enabled: false },
+    { uid: 'c', enabled: true },
+    { uid: 'd', enabled: true }
+  ];
+  assert.deepEqual(U.queueOrdinal(groups, { a: { status: 'posted' } }), { position: 2, total: 3 });
+  assert.deepEqual(U.queueOrdinal(groups, {}), { position: 1, total: 3 });
+  assert.equal(U.queueOrdinal(groups, { a: { status: 'posted' }, c: { status: 'pending' }, d: { status: 'skipped' } }), null);
+  assert.equal(U.queueOrdinal([], {}), null);
+  assert.equal(U.queueOrdinal(null, {}), null);
+});

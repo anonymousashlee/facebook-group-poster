@@ -249,6 +249,19 @@
     return null;
   }
 
+  function queueOrdinal(groups, records) {
+    if (!Array.isArray(groups)) return null;
+    var recs = isPlainObject(records) ? records : {};
+    var total = 0;
+    var position = null;
+    groups.forEach(function (g) {
+      if (!g || !g.enabled) return;
+      total += 1;
+      if (position === null && !recs[g.uid]) position = total;
+    });
+    return position === null ? null : { position: position, total: total };
+  }
+
   function progressSummary(groups, records) {
     var recs = isPlainObject(records) ? records : {};
     var summary = { enabled: 0, done: 0, posted: 0, pending: 0, skipped: 0 };
@@ -294,6 +307,7 @@
     shouldShowFbWelcome: shouldShowFbWelcome,
     planCopyAttempts: planCopyAttempts,
     firstPendingGroup: firstPendingGroup,
+    queueOrdinal: queueOrdinal,
     progressSummary: progressSummary,
     createUid: createUid
   };

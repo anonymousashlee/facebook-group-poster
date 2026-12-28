@@ -222,10 +222,18 @@ try {
   // Media via CDP file input
   const doc = await send('DOM.getDocument', { depth: 1 });
   const q = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#media-input' });
+  fs.writeFileSync(path.join(os.tmpdir(), 'fgp-note.txt'), 'x');
+  fs.writeFileSync(path.join(os.tmpdir(), 'fgp-data.csv'), 'x');
+  await send('DOM.setFileInputFiles', { files: [path.join(os.tmpdir(), 'fgp-note.txt'), path.join(os.tmpdir(), 'fgp-data.csv')], nodeId: q.nodeId });
+  await evaluate(`document.getElementById('media-input').dispatchEvent(new Event('change'))`);
+  await sleep(800);
+  check('picker failures summarized in one toast naming every skipped file', await evaluate(`document.getElementById('toast').textContent.includes('fgp-note.txt') && document.getElementById('toast').textContent.includes('fgp-data.csv') && document.querySelectorAll('#media-list .media-item').length === 0`), await evaluate(`document.getElementById('toast').textContent`));
   await send('DOM.setFileInputFiles', { files: [path.join(ROOT, 'icons/icon-192.png')], nodeId: q.nodeId });
   await evaluate(`document.getElementById('media-input').dispatchEvent(new Event('change'))`);
   await sleep(1000);
   check('media thumbnail rendered', await evaluate(`document.querySelectorAll('#media-list .media-item').length === 1 && !!document.querySelector('#media-list img')`));
+  check('media item shows filename caption', await evaluate(`document.querySelector('#media-list .media-name')?.textContent === 'icon-192.png'`), await evaluate(`document.querySelector('#media-list .media-item')?.textContent`));
+  check('media remove button is at least 40px', await evaluate(`(() => { const b = document.querySelector('#media-list .media-remove'); if (!b) return false; const r = b.getBoundingClientRect(); return r.width >= 40 && r.height >= 40; })()`), await evaluate(`(() => { const b = document.querySelector('#media-list .media-remove'); if (!b) return 'none'; const r = b.getBoundingClientRect(); return r.width + 'x' + r.height; })()`));
   await reload(); await sleep(500);
   check('media thumbnail persists after reload (IndexedDB)', await evaluate(`document.querySelectorAll('#media-list .media-item').length === 1`));
 
@@ -247,6 +255,8 @@ try {
   await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
   await sleep(300);
   check('queue current group + progress', await evaluate(`document.getElementById('queue-current').textContent.includes('Test Deals') && document.getElementById('progress-text').textContent.includes('0 of 1 done')`));
+  check('queue current card numbers the group (n of N)', await evaluate(`document.getElementById('queue-current').textContent.includes('Group 1 of 1')`), await evaluate(`document.getElementById('queue-current').textContent`));
+  check('delay hint is not a live region (no per-second announcements)', await evaluate(`document.getElementById('delay-hint').getAttribute('aria-live') === null`));
   check('queue: not-on-timeline note visible', await evaluate(`document.getElementById('queue-timeline-note')?.textContent.includes('not on your timeline')`));
   check('open-group fallback link visible with href', await evaluate(`(() => { const a = document.getElementById('group-open-link'); return !a.hidden && a.href.includes('groups/123456789'); })()`));
   const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -282,6 +292,11 @@ try {
   await evaluate(`document.getElementById('btn-clear-media').click()`);
   await sleep(800);
   check('clear media empties media list + state', await evaluate(`document.querySelectorAll('#media-list .media-item').length === 0 && JSON.parse(localStorage.getItem('fgp-state-v1')).media.length === 0`));
+
+  await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); s.media = [{ uid: 'vid1', name: 'clip.mp4', kind: 'video', mime: 'video/mp4', size: 1 }]; localStorage.setItem('fgp-state-v1', JSON.stringify(s)); return true; })()`);
+  await reload(); await sleep(500);
+  check('one-video hint shows as soon as a video is attached', await evaluate(`!document.getElementById('media-note').hidden`));
+  check('video item shows filename caption', await evaluate(`document.querySelector('#media-list .media-name')?.textContent === 'clip.mp4'`), await evaluate(`document.querySelector('#media-list .media-item')?.textContent`));
 
   // Facebook Login + sync with a fake SDK and stubbed Graph fetch
   await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
