@@ -92,5 +92,153 @@
     }).then(function () { return undefined; });
   }
 
-  /* UI sections are added in Tasks 3-5. */
+  /* ---- Tabs (shared by all panels) ---- */
+  function switchTab(name) {
+    document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      btn.classList.toggle('is-active', btn.getAttribute('data-tab') === name);
+    });
+    ['compose', 'groups', 'queue'].forEach(function (n) {
+      var panel = document.getElementById('panel-' + n);
+      if (panel) panel.hidden = n !== name;
+    });
+    if (name === 'groups' && typeof renderGroups === 'function') renderGroups();
+    if (name === 'queue' && typeof renderQueue === 'function') renderQueue();
+  }
+  document.querySelectorAll('.tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { switchTab(btn.getAttribute('data-tab')); });
+  });
+
+  /* ---- Compose ---- */
+  var postTextEl = document.getElementById('post-text');
+  var postLinkEl = document.getElementById('post-link');
+  var mediaInputEl = document.getElementById('media-input');
+  var mediaAddBtnEl = document.getElementById('media-add-btn');
+  var mediaListEl = document.getElementById('media-list');
+  var mediaNoteEl = document.getElementById('media-note');
+  var MEDIA_LIMIT = 10;
+  var mediaObjectUrls = [];
+  var mediaRenderSeq = 0;
+  var saveTimer = null;
+
+  function queueSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { saveState(); }, 250);
+  }
+
+  if (postTextEl) {
+    postTextEl.value = state.postText || '';
+    postTextEl.addEventListener('input', function () {
+      state.postText = postTextEl.value;
+      queueSave();
+    });
+  }
+  if (postLinkEl) {
+    postLinkEl.value = state.postLink || '';
+    postLinkEl.addEventListener('input', function () {
+      state.postLink = postLinkEl.value;
+      queueSave();
+    });
+  }
+
+  function renderMedia() {
+    var seq = ++mediaRenderSeq;
+    mediaObjectUrls.forEach(function (u) { URL.revokeObjectURL(u); });
+    mediaObjectUrls = [];
+    if (!mediaListEl) return Promise.resolve();
+    mediaListEl.innerHTML = '';
+    var videoCount = state.media.filter(function (m) { return m.kind === 'video'; }).length;
+    if (mediaNoteEl) mediaNoteEl.hidden = videoCount <= 1;
+
+    var chain = Promise.resolve();
+    state.media.forEach(function (ref, idx) {
+      chain = chain.then(function () {
+        return mediaGet(ref.uid).then(function (blob) {
+          if (seq !== mediaRenderSeq) return;
+          var item = document.createElement('div');
+          item.className = 'media-item';
+
+          var num = document.createElement('span');
+          num.className = 'media-num';
+          num.textContent = String(idx + 1);
+          item.appendChild(num);
+
+          var thumb;
+          if (blob) {
+            var url = URL.createObjectURL(blob);
+            mediaObjectUrls.push(url);
+            if (ref.kind === 'video') {
+              thumb = document.createElement('video');
+              thumb.src = url;
+              thumb.muted = true;
+              thumb.setAttribute('playsinline', '');
+              thumb.preload = 'metadata';
+            } else {
+              thumb = document.createElement('img');
+              thumb.src = url;
+              thumb.alt = ref.name;
+            }
+          } else {
+            thumb = document.createElement('div');
+            thumb.className = 'media-missing';
+            thumb.textContent = 'Missing file';
+          }
+          item.appendChild(thumb);
+
+          var removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'media-remove';
+          removeBtn.textContent = '×';
+          removeBtn.setAttribute('aria-label', 'Remove ' + ref.name);
+          removeBtn.addEventListener('click', function () {
+            state.media = state.media.filter(function (m) { return m.uid !== ref.uid; });
+            saveState();
+            mediaDelete(ref.uid).catch(function () {
+              showToast('Removed it from this post, but the file copy could not be deleted on this device.');
+            }).then(function () { renderMedia(); });
+          });
+          item.appendChild(removeBtn);
+          mediaListEl.appendChild(item);
+        });
+      });
+    });
+    return chain;
+  }
+
+  if (mediaAddBtnEl && mediaInputEl) {
+    mediaAddBtnEl.addEventListener('click', function () { mediaInputEl.click(); });
+    mediaInputEl.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(mediaInputEl.files || []);
+      mediaInputEl.value = '';
+      var chain = Promise.resolve();
+      var capToastShown = false;
+      files.forEach(function (file) {
+        chain = chain.then(function () {
+          if (state.media.length >= MEDIA_LIMIT) {
+            if (!capToastShown) {
+              capToastShown = true;
+              showToast('This post can hold up to ' + MEDIA_LIMIT + ' photos/videos here — remove one first.');
+            }
+            return null;
+          }
+          var kind = U.mediaKind(file.type);
+          if (!kind) {
+            showToast('Skipped "' + file.name + '" — Facebook posts here support photos and videos only.');
+            return null;
+          }
+          var uid = U.createUid();
+          return mediaPut(uid, file, file.name, kind).then(function () {
+            state.media.push({ uid: uid, name: file.name, kind: kind, mime: file.type, size: file.size });
+            saveState();
+          }).catch(function () {
+            showToast('Could not save "' + file.name + '" on this device. Your text/link post is unchanged.');
+          });
+        });
+      });
+      chain.then(function () { renderMedia(); });
+    });
+  }
+
+  renderMedia();
+
+  /* Groups and Queue sections are added in Tasks 4-5. */
 })();

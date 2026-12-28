@@ -29,6 +29,7 @@
   }
 
   function mediaKind(mime) {
+    if (typeof mime !== 'string' || !mime) return null;
     if (mime.startsWith('image/')) return 'image';
     if (mime.startsWith('video/')) return 'video';
     return null;

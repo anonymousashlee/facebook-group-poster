@@ -72,3 +72,8 @@ test('normalizeState preserves valid groups and delay choices', () => {
   assert.equal(s.groups[0].name, '123');
   assert.equal(s.groups[0].url, 'https://www.facebook.com/groups/123/');
 });
+test('mediaKind is null-safe for empty and non-string input', () => {
+  assert.equal(U.mediaKind(''), null);
+  assert.equal(U.mediaKind(undefined), null);
+  assert.equal(U.mediaKind(null), null);
+});
