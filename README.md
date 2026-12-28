@@ -244,8 +244,9 @@ automated here):
 - [ ] Create your Meta app, add both redirect URIs above, paste the
       App ID, reload — it should still be there.
 - [ ] Connect Facebook (grant on Facebook's dialog), tap Sync now
-      and read the result line — including the "returned 0 groups"
-      case, where your manual groups must remain untouched.
+      and read the result line — including the "Facebook API
+      returned 0 groups" case, where your existing groups below
+      must remain untouched.
 - [ ] Fresh profile (clear site data): the welcome panel shows →
       Continue manually hides it across reloads → clear site data
       again → Login with Facebook from the welcome reaches
