@@ -278,6 +278,57 @@ try {
   }
   check('blocked SDK boot: could-not-check status, app still renders', blockedStatus && await evaluate(`!!document.getElementById('group-add-btn') && !!document.getElementById('post-text')`));
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: inj.identifier });
+  // Facebook page sync: bookmarklet copy, nonce-gated message import, paste imports
+  await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
+  await sleep(200);
+  await evaluate(`(() => { window.__bmCode = ''; Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: async t => { window.__bmCode = t; }, readText: async () => window.__bmCode }, configurable: true }); return true; })()`);
+  await evaluate(`document.getElementById('page-copy-bookmarklet-btn').click()`);
+  await sleep(500);
+  check('bookmarklet copy stores javascript: code with import payload', await evaluate(`window.__bmCode.startsWith('javascript:') && decodeURIComponent(window.__bmCode).includes('fgp-groups-import') && decodeURIComponent(window.__bmCode).includes('/groups/')`));
+  check('bookmarklet code parses as JS', await evaluate(`(() => { try { new Function(decodeURIComponent(window.__bmCode).slice('javascript:'.length)); return true; } catch (e) { return false; } })()`));
+
+  await evaluate(`window.__openedUrl = ''; window.open = u => { window.__openedUrl = String(u); return null; }; true`);
+  await evaluate(`document.getElementById('page-open-fb-btn').click()`);
+  await sleep(300);
+  check('open Your Groups issues nonce-gated URL + pending nonce', await evaluate(`window.__openedUrl.startsWith('https://www.facebook.com/groups/joins/#fgp-sync=') && !!window.sessionStorage.getItem('fgp-page-sync-nonce')`));
+
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 1, nonce: 'wrong-nonce', groups: [{ fbId: '999000', name: 'Wrong Nonce' }] } })); true`);
+  await sleep(300);
+  check('wrong-nonce message ignored', await evaluate(`!JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '999000')`));
+
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(300);
+  await evaluate(`window.__postedUid = JSON.parse(localStorage.getItem('fgp-state-v1')).groups[0].uid`);
+  await evaluate(`document.getElementById('btn-posted').click()`);
+  await sleep(300);
+  check('pre-import: posted record exists', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records[window.__postedUid].status === 'posted'`));
+
+  await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
+  const pageNonce = await evaluate(`JSON.parse(window.sessionStorage.getItem('fgp-page-sync-nonce')).nonce`);
+  await evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: 'https://www.facebook.com', data: { type: 'fgp-groups-import', version: 1, nonce: ${JSON.stringify(pageNonce)}, groups: [{ fbId: '777000111', name: 'Page Imported Cars' }, { fbId: '123456789', name: 'Test Deals' }] } })); true`);
+  await sleep(800);
+  check('correct-nonce message merges + clears nonce + unticks absent', await evaluate(`window.sessionStorage.getItem('fgp-page-sync-nonce') === null && document.getElementById('page-import-result').textContent.includes('groups found on Facebook page') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '777000111') && JSON.parse(localStorage.getItem('fgp-state-v1')).groups.filter(g => g.fbId === '555000111').every(g => g.enabled === false && g.notInLastSync === true)`));
+  check('page import preserves posted record', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records[window.__postedUid].status === 'posted'`));
+
+  await evaluate(`(() => { const box = document.getElementById('page-paste-box'); box.focus(); const dt = new DataTransfer(); dt.setData('text/html', '<a href="https://www.facebook.com/groups/888000222/">Pasted Bikes</a><a href="/groups/joins/">Joins</a>'); dt.setData('text/plain', 'ignored'); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+  await sleep(200);
+  await evaluate(`document.getElementById('page-import-btn').click()`);
+  await sleep(500);
+  check('paste HTML imports group, reserved joins excluded', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '888000222' && g.name === 'Pasted Bikes') && !JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === 'joins')`));
+
+  await evaluate(`(() => { const box = document.getElementById('page-paste-box'); box.focus(); const dt = new DataTransfer(); dt.setData('text/plain', JSON.stringify({ type: 'fgp-groups-import', version: 1, groups: [{ fbId: '999000333', name: 'Json Cars' }] })); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+  await sleep(200);
+  await evaluate(`document.getElementById('page-import-btn').click()`);
+  await sleep(500);
+  check('paste bookmarklet JSON imports groups missing opener', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.some(g => g.fbId === '999000333' && g.name === 'Json Cars')`));
+
+  const beforeEmptyCount = await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length`);
+  await evaluate(`(() => { const box = document.getElementById('page-paste-box'); box.focus(); const dt = new DataTransfer(); dt.setData('text/plain', 'hello no links'); dt.setData('text/html', ''); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+  await sleep(200);
+  await evaluate(`document.getElementById('page-import-btn').click()`);
+  await sleep(400);
+  check('empty paste imports nothing', await evaluate(`document.getElementById('page-import-result').textContent.includes('No group links found')`) && (await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length`)) === beforeEmptyCount, String(beforeEmptyCount));
+
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
   results.forEach(r => console.log((r.ok ? 'PASS' : 'FAIL'), '-', r.name, r.extra ? '(' + r.extra + ')' : ''));

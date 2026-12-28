@@ -50,6 +50,51 @@ password) and syncs groups via the Graph API into the same list:
   **0 groups** — the app says so plainly and your manually added
   groups are untouched. Manual adding below always works.
 
+## Import all my groups from the Facebook page
+
+Meta's API cannot list the groups you have joined (that permission
+was removed after Graph API v3.2), so this is the channel that can
+add **all** of them — from your own logged-in Facebook page, in
+your own browser. This app never sees your password and nothing is
+scraped server-side.
+
+**Desktop Chrome (try this first):**
+
+1. In the Groups tab, tap **Copy bookmarklet code**.
+2. Bookmark any page (Ctrl+D), edit the bookmark, and replace its
+   URL with the copied code (one-time install — see the in-app
+   steps for the exact clicks).
+3. Tap **Open Your Groups page** in the app (or go to
+   facebook.com/groups/joins yourself).
+4. On that page, tap your sync bookmarklet once and wait for its
+   confirmation popup ("Found N groups…"), scrolling happens
+   automatically.
+5. Switch back to the app tab — every found group is merged into
+   your list, ticked and ready.
+
+**iPhone Safari:** copy the bookmarklet code in the app → Share →
+Add Bookmark → edit the bookmark and paste the code as its URL →
+open facebook.com/groups/joins in Safari → tap the bookmark. If
+the bookmarklet path misbehaves on your iOS version, use the paste
+fallback below.
+
+**Paste fallback (any browser):** with the bookmarklet JSON on your
+clipboard (it also copies when there is no app tab to send to), or
+after copying the Your Groups page itself, paste into the import
+box in the Groups tab and tap **Import pasted groups**.
+
+Merge behaviour: groups found on the page are added/refreshed and
+ticked; groups **not** found in this import stay in your list
+unticked with a “Not in last import” badge (never deleted, and
+their queue marks are preserved) — re-tick or delete them yourself.
+Re-run the sync any time your memberships change; there is no
+background sync, because Facebook does not notify web apps.
+
+Honest limits: one tap per sync; if Facebook redesigns the Your
+Groups page, the bookmarklet may need an update (paste/manual
+adding still work); test on desktop Chrome before relying on the
+iPhone path.
+
 ## Important limits (by design)
 
 - **No password handling and no automated posting.** The optional
@@ -166,3 +211,11 @@ automated here):
       case, where your manual groups must remain untouched.
 - [ ] Reload with Auto-sync on (syncs once, no popup); Disconnect —
       status returns to Not connected and the session token is gone.
+- [ ] Run the bookmarklet on the real Your Groups page (desktop
+      Chrome first): the imported count should match the visible
+      group list, and every group appears ticked in the app.
+- [ ] Join a test group, re-run the sync — it appears; leave a test
+      group, re-run — it shows “Not in last import” and unticked,
+      with any queue mark preserved.
+- [ ] Try the iPhone Safari bookmarklet path (or the paste
+      fallback) and confirm the same merged result.
