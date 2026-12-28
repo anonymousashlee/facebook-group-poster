@@ -93,6 +93,32 @@
     };
   }
 
+  function firstPendingGroup(groups, records) {
+    if (!Array.isArray(groups)) return null;
+    var recs = isPlainObject(records) ? records : {};
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (g && g.enabled && !recs[g.uid]) return g;
+    }
+    return null;
+  }
+
+  function progressSummary(groups, records) {
+    var recs = isPlainObject(records) ? records : {};
+    var summary = { enabled: 0, done: 0, posted: 0, pending: 0, skipped: 0 };
+    if (!Array.isArray(groups)) return summary;
+    groups.forEach(function (g) {
+      if (!g || !g.enabled) return;
+      summary.enabled += 1;
+      var r = recs[g.uid];
+      if (r && STATUSES.indexOf(r.status) !== -1) {
+        summary[r.status] += 1;
+        summary.done += 1;
+      }
+    });
+    return summary;
+  }
+
   function createUid() {
     if (global.crypto && typeof global.crypto.randomUUID === 'function') {
       return global.crypto.randomUUID();
@@ -106,6 +132,8 @@
     composePostText: composePostText,
     mediaKind: mediaKind,
     normalizeState: normalizeState,
+    firstPendingGroup: firstPendingGroup,
+    progressSummary: progressSummary,
     createUid: createUid
   };
 

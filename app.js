@@ -240,5 +240,107 @@
 
   renderMedia();
 
-  /* Groups and Queue sections are added in Tasks 4-5. */
+  /* ---- Groups ---- */
+  var groupNameEl = document.getElementById('group-name');
+  var groupUrlEl = document.getElementById('group-url');
+  var groupAddBtnEl = document.getElementById('group-add-btn');
+  var groupListEl = document.getElementById('group-list');
+  var groupEmptyEl = document.getElementById('group-empty');
+
+  function renderGroups() {
+    if (!groupListEl) return;
+    groupListEl.innerHTML = '';
+    if (groupEmptyEl) groupEmptyEl.hidden = state.groups.length > 0;
+    state.groups.forEach(function (g) {
+      var row = document.createElement('li');
+      row.className = 'group-row';
+
+      var checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = !!g.enabled;
+      checkbox.setAttribute('aria-label', 'Include ' + g.name + ' in this round');
+      checkbox.addEventListener('change', function () {
+        g.enabled = checkbox.checked;
+        saveState();
+        if (typeof renderQueue === 'function') renderQueue();
+      });
+      row.appendChild(checkbox);
+
+      var grow = document.createElement('div');
+      grow.className = 'grow';
+      var nameEl = document.createElement('div');
+      nameEl.className = 'group-name';
+      nameEl.textContent = g.name;
+      var metaEl = document.createElement('div');
+      metaEl.className = 'queue-meta';
+      metaEl.textContent = 'facebook.com/groups/' + g.fbId;
+      grow.appendChild(nameEl);
+      grow.appendChild(metaEl);
+      row.appendChild(grow);
+
+      var openLink = document.createElement('a');
+      openLink.className = 'row-btn';
+      openLink.href = g.url;
+      openLink.target = '_blank';
+      openLink.rel = 'noopener';
+      openLink.textContent = 'Open';
+      row.appendChild(openLink);
+
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'row-btn danger';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', function () {
+        state.groups = state.groups.filter(function (x) { return x.uid !== g.uid; });
+        delete state.records[g.uid];
+        saveState();
+        renderGroups();
+        if (typeof renderQueue === 'function') renderQueue();
+      });
+      row.appendChild(delBtn);
+
+      groupListEl.appendChild(row);
+    });
+  }
+
+  function addGroupFromInputs() {
+    var parsed = U.parseGroupRef(groupUrlEl ? groupUrlEl.value : '');
+    if (!parsed) {
+      showToast('Could not read a group from that link — paste the group URL or id');
+      if (groupUrlEl) groupUrlEl.focus();
+      return;
+    }
+    var already = state.groups.some(function (g) { return g.fbId === parsed.fbId; });
+    if (already) {
+      showToast('That group is already in your list.');
+      if (groupUrlEl) groupUrlEl.focus();
+      return;
+    }
+    var name = ((groupNameEl && groupNameEl.value) || '').trim() || parsed.fbId;
+    var group = {
+      uid: U.createUid(),
+      name: name,
+      fbId: parsed.fbId,
+      url: U.buildGroupUrl(parsed.fbId),
+      enabled: true
+    };
+    state.groups.push(group);
+    saveState();
+    if (groupNameEl) groupNameEl.value = '';
+    if (groupUrlEl) groupUrlEl.value = '';
+    renderGroups();
+    showToast('Added "' + name + '"');
+  }
+
+  if (groupAddBtnEl) groupAddBtnEl.addEventListener('click', addGroupFromInputs);
+  [groupNameEl, groupUrlEl].forEach(function (el) {
+    if (!el) return;
+    el.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); addGroupFromInputs(); }
+    });
+  });
+
+  renderGroups();
+
+  /* Queue section is added in Task 5. */
 })();

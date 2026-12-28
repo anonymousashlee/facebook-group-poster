@@ -77,3 +77,17 @@ test('mediaKind is null-safe for empty and non-string input', () => {
   assert.equal(U.mediaKind(undefined), null);
   assert.equal(U.mediaKind(null), null);
 });
+test('firstPendingGroup skips disabled and recorded groups', () => {
+  const groups = [
+    { uid: 'a', fbId: '1', enabled: false },
+    { uid: 'b', fbId: '2', enabled: true },
+    { uid: 'c', fbId: '3', enabled: true },
+  ];
+  const records = { b: { status: 'posted', at: '2026-12-28T00:00:00Z' } };
+  assert.equal(U.firstPendingGroup(groups, records).uid, 'c');
+});
+test('progressSummary counts enabled only', () => {
+  const groups = [{ uid: 'a', fbId: '1', enabled: false }, { uid: 'b', fbId: '2', enabled: true }];
+  assert.deepEqual(U.progressSummary(groups, { b: { status: 'pending', at: 'x' } }),
+    { enabled: 1, done: 1, posted: 0, pending: 1, skipped: 0 });
+});
