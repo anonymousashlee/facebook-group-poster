@@ -342,5 +342,282 @@
 
   renderGroups();
 
-  /* Queue section is added in Task 5. */
+  /* ---- Queue ---- */
+  var queueCurrentEl = document.getElementById('queue-current');
+  var queueListEl = document.getElementById('queue-list');
+  var progressBarEl = document.getElementById('progress-bar');
+  var progressFillEl = document.getElementById('progress-fill');
+  var progressTextEl = document.getElementById('progress-text');
+  var btnCopyOpenEl = document.getElementById('btn-copy-open');
+  var btnCopyOnlyEl = document.getElementById('btn-copy-only');
+  var groupOpenLinkEl = document.getElementById('group-open-link');
+  var btnPostedEl = document.getElementById('btn-posted');
+  var btnPendingEl = document.getElementById('btn-pending');
+  var btnSkippedEl = document.getElementById('btn-skipped');
+  var delaySelectEl = document.getElementById('delay-select');
+  var delayHintEl = document.getElementById('delay-hint');
+  var btnResetRoundEl = document.getElementById('btn-reset-round');
+  var btnClearMediaEl = document.getElementById('btn-clear-media');
+  var delayTimer = null;
+
+  function currentGroup() {
+    return U.firstPendingGroup(state.groups, state.records);
+  }
+
+  function formatRecordTime(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleString();
+  }
+
+  function stopDelayHint() {
+    if (delayTimer) { clearInterval(delayTimer); delayTimer = null; }
+  }
+
+  function startDelayHint() {
+    stopDelayHint();
+    if (!delayHintEl) return;
+    var seconds = state.delaySeconds || 0;
+    if (!seconds) {
+      delayHintEl.textContent = 'No wait selected — post to the next group when ready.';
+      return;
+    }
+    var deadline = Date.now() + seconds * 1000;
+    var tick = function () {
+      var remaining = Math.ceil((deadline - Date.now()) / 1000);
+      if (remaining <= 0) {
+        delayHintEl.textContent = 'You can post to the next group now.';
+        stopDelayHint();
+      } else {
+        delayHintEl.textContent = 'Suggested wait before the next group: ' + remaining + 's';
+      }
+    };
+    tick();
+    delayTimer = setInterval(tick, 500);
+  }
+
+  function renderQueue() {
+    var summary = U.progressSummary(state.groups, state.records);
+    var pct = summary.enabled ? Math.round((summary.done / summary.enabled) * 100) : 0;
+    if (progressTextEl) {
+      progressTextEl.textContent = summary.enabled
+        ? summary.done + ' of ' + summary.enabled + ' done · ' + summary.posted + ' posted · ' + summary.pending + ' pending · ' + summary.skipped + ' skipped'
+        : 'No groups selected yet — add groups and tick at least one.';
+    }
+    if (progressFillEl) progressFillEl.style.width = pct + '%';
+    if (progressBarEl) progressBarEl.setAttribute('aria-valuenow', String(pct));
+
+    var current = currentGroup();
+    var hasCurrent = !!current;
+    [btnCopyOpenEl, btnCopyOnlyEl, btnPostedEl, btnPendingEl, btnSkippedEl].forEach(function (b) {
+      if (b) b.disabled = !hasCurrent;
+    });
+
+    if (queueCurrentEl) {
+      queueCurrentEl.innerHTML = '';
+      var msg = document.createElement('div');
+      if (current) {
+        var label = document.createElement('div');
+        label.className = 'now-label';
+        label.textContent = 'Now posting to';
+        var name = document.createElement('div');
+        name.className = 'now-name';
+        name.textContent = current.name;
+        var meta = document.createElement('div');
+        meta.className = 'queue-meta';
+        meta.textContent = 'facebook.com/groups/' + current.fbId;
+        msg.appendChild(label);
+        msg.appendChild(name);
+        msg.appendChild(meta);
+      } else {
+        msg.textContent = summary.enabled
+          ? 'Round complete — every selected group is marked. Start a new round to go again.'
+          : 'No group to post to yet. Add groups in the Groups tab and tick at least one.';
+      }
+      queueCurrentEl.appendChild(msg);
+    }
+    if (groupOpenLinkEl) {
+      groupOpenLinkEl.hidden = !hasCurrent;
+      if (hasCurrent) groupOpenLinkEl.href = current.url;
+    }
+
+    if (queueListEl) {
+      queueListEl.innerHTML = '';
+      if (!state.groups.length) {
+        var empty = document.createElement('li');
+        empty.className = 'queue-row';
+        empty.textContent = 'No groups yet.';
+        queueListEl.appendChild(empty);
+      }
+      state.groups.forEach(function (g) {
+        var row = document.createElement('li');
+        row.className = 'queue-row';
+        var grow = document.createElement('div');
+        grow.className = 'grow';
+        var nameEl = document.createElement('div');
+        nameEl.className = 'queue-name';
+        nameEl.textContent = g.name;
+        var rec = state.records[g.uid];
+        var metaEl = document.createElement('div');
+        metaEl.className = 'queue-meta';
+        var when = rec ? formatRecordTime(rec.at) : '';
+        metaEl.textContent = 'facebook.com/groups/' + g.fbId + (when ? ' · ' + when : '');
+        grow.appendChild(nameEl);
+        grow.appendChild(metaEl);
+        row.appendChild(grow);
+
+        var chip = document.createElement('span');
+        if (!g.enabled) {
+          chip.className = 'chip';
+          chip.textContent = 'Not in round';
+        } else if (rec) {
+          chip.className = 'chip chip-' + rec.status;
+          chip.textContent = rec.status === 'posted' ? 'Posted' : rec.status === 'pending' ? 'Pending' : 'Skipped';
+        } else {
+          chip.className = 'chip';
+          chip.textContent = g === current ? 'Up next' : 'Not done';
+        }
+        row.appendChild(chip);
+        queueListEl.appendChild(row);
+      });
+    }
+  }
+
+  function fallbackTextareaCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function copyPostText() {
+    var text = U.composePostText(state.postText, state.postLink);
+    if (!text) {
+      showToast('Add a post text or a photo/video link in Compose first.');
+      switchTab('compose');
+      if (postTextEl) postTextEl.focus();
+      return Promise.resolve(false);
+    }
+
+    var tryCombined = function () {
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.write !== 'function') {
+        return Promise.reject(new Error('ClipboardItem unavailable'));
+      }
+      var firstPhoto = state.media.filter(function (m) { return m.kind === 'image'; })[0];
+      if (!firstPhoto) return Promise.reject(new Error('No photo to copy'));
+      return mediaGet(firstPhoto.uid).then(function (blob) {
+        if (!blob) throw new Error('Photo blob missing');
+        var item = {};
+        item['text/plain'] = new Blob([text], { type: 'text/plain' });
+        item[blob.type || firstPhoto.mime || 'image/jpeg'] = blob;
+        return navigator.clipboard.write([new ClipboardItem(item)]);
+      });
+    };
+
+    var tryWriteText = function () {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(text);
+      }
+      return Promise.reject(new Error('Clipboard API unavailable'));
+    };
+
+    return tryCombined()
+      .catch(function () { return tryWriteText(); })
+      .then(function () { return true; })
+      .catch(function () {
+        if (fallbackTextareaCopy(text)) return true;
+        // Last resort: put the composed text (link included) in the visible
+        // Compose box and select it. State/save are untouched, so a reload
+        // restores the draft; typing after this could save the composed text,
+        // which is still a valid post (the link is de-duplicated on copy).
+        if (postTextEl) postTextEl.value = text;
+        switchTab('compose');
+        if (postTextEl) { postTextEl.focus(); postTextEl.select(); }
+        showToast('Copy blocked — long-press to copy, then come back');
+        return false;
+      });
+  }
+
+  if (btnCopyOnlyEl) {
+    btnCopyOnlyEl.addEventListener('click', function () {
+      copyPostText().then(function (ok) {
+        if (ok) showToast('Post copied — paste it into the group composer.');
+      });
+    });
+  }
+
+  if (btnCopyOpenEl) {
+    btnCopyOpenEl.addEventListener('click', function () {
+      var group = currentGroup();
+      if (!group) return;
+      copyPostText().then(function (ok) {
+        if (!ok) return;
+        var opened = window.open(group.url, '_blank', 'noopener');
+        showToast(opened
+          ? 'Post copied — paste it in the group, attach your photos/video, then tap Post in Facebook.'
+          : 'Post copied — popup was blocked, tap "Open group in Facebook" to continue.');
+      });
+    });
+  }
+
+  function markStatus(status, label) {
+    var group = currentGroup();
+    if (!group) return;
+    state.records[group.uid] = { status: status, at: new Date().toISOString() };
+    saveState();
+    renderQueue();
+    startDelayHint();
+    showToast('Saved: ' + group.name + ' — ' + label + '.');
+  }
+  if (btnPostedEl) btnPostedEl.addEventListener('click', function () { markStatus('posted', 'Posted'); });
+  if (btnPendingEl) btnPendingEl.addEventListener('click', function () { markStatus('pending', 'Pending approval'); });
+  if (btnSkippedEl) btnSkippedEl.addEventListener('click', function () { markStatus('skipped', 'Skipped'); });
+
+  if (delaySelectEl) {
+    delaySelectEl.value = String(state.delaySeconds);
+    delaySelectEl.addEventListener('change', function () {
+      var v = parseInt(delaySelectEl.value, 10);
+      state.delaySeconds = [0, 30, 60, 120].indexOf(v) !== -1 ? v : 30;
+      saveState();
+      stopDelayHint();
+      if (delayHintEl) delayHintEl.textContent = '';
+    });
+  }
+
+  if (btnResetRoundEl) {
+    btnResetRoundEl.addEventListener('click', function () {
+      if (!window.confirm('Clear all Posted / Pending / Skipped marks and start the round again?')) return;
+      state.records = {};
+      saveState();
+      stopDelayHint();
+      if (delayHintEl) delayHintEl.textContent = '';
+      renderQueue();
+      showToast('New round started — all groups are unmarked.');
+    });
+  }
+
+  if (btnClearMediaEl) {
+    btnClearMediaEl.addEventListener('click', function () {
+      if (!window.confirm('Delete the saved photos/videos from this app? Your text and link stay.')) return;
+      mediaClearAll().then(function () {
+        state.media = [];
+        saveState();
+        renderMedia();
+        showToast('Saved photos/videos deleted from this app.');
+      }).catch(function () {
+        showToast('Could not delete the saved media on this device. Try again from this browser.');
+      });
+    });
+  }
+
+  renderQueue();
 })();

@@ -91,3 +91,8 @@ test('progressSummary counts enabled only', () => {
   assert.deepEqual(U.progressSummary(groups, { b: { status: 'pending', at: 'x' } }),
     { enabled: 1, done: 1, posted: 0, pending: 1, skipped: 0 });
 });
+test('queue helpers handle empty input without crashing', () => {
+  assert.deepEqual(U.progressSummary([], {}),
+    { enabled: 0, done: 0, posted: 0, pending: 0, skipped: 0 });
+  assert.equal(U.firstPendingGroup([], {}), null);
+});
