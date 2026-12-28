@@ -76,6 +76,13 @@ try {
   await sleep(300);
   check('welcome: no-App-ID login routes to Groups setup with focus', await evaluate(`!document.getElementById('panel-groups').hidden && document.getElementById('fb-setup-help').open === true && document.activeElement.id === 'fb-app-id'`), await evaluate(`document.activeElement && document.activeElement.id`));
 
+  await evaluate(`localStorage.setItem('fgp-state-v1', JSON.stringify({ fbAppId: 'abc123' }))`);
+  await reload();
+  check('welcome: visible with invalid saved App ID', await evaluate(`!document.getElementById('fb-welcome').hidden`));
+  await evaluate(`document.getElementById('fb-welcome-connect').click()`);
+  await sleep(300);
+  check('welcome: invalid-App-ID login routes to Groups setup with focus', await evaluate(`!document.getElementById('panel-groups').hidden && document.getElementById('fb-setup-help').open === true && document.activeElement.id === 'fb-app-id'`), await evaluate(`document.activeElement && document.activeElement.id + '|' + document.getElementById('toast').textContent`));
+
   await evaluate(`localStorage.setItem('fgp-state-v1', JSON.stringify({ fbAppId: '12345' }))`);
   await reload();
   check('welcome: visible with saved App ID', await evaluate(`!document.getElementById('fb-welcome').hidden`));
@@ -207,6 +214,8 @@ try {
 
   // Compose + persistence
   await evaluate(`(() => { const t = document.getElementById('post-text'); t.value = 'Hello groups'; t.dispatchEvent(new Event('input', { bubbles: true })); const l = document.getElementById('post-link'); l.value = 'https://example.com/a-video'; l.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await evaluate(`window.dispatchEvent(new Event('pagehide'))`);
+  check('draft flushes on pagehide without waiting for debounce', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).postText === 'Hello groups'`), await evaluate(`(JSON.parse(localStorage.getItem('fgp-state-v1')) || {}).postText`));
   await sleep(500); await reload();
   check('draft text+link persist after reload', await evaluate(`document.getElementById('post-text').value === 'Hello groups' && document.getElementById('post-link').value === 'https://example.com/a-video'`));
 

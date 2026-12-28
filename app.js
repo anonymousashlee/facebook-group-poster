@@ -124,8 +124,21 @@
 
   function queueSave() {
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () { saveState(); }, 250);
+    saveTimer = setTimeout(function () { saveTimer = null; saveState(); }, 250);
   }
+
+  function flushPendingSave() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveState();
+  }
+
+  // A tab closed/killed inside the 250ms debounce window must not lose the last keystrokes.
+  window.addEventListener('pagehide', flushPendingSave);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushPendingSave();
+  });
 
   if (postTextEl) {
     postTextEl.value = state.postText || '';
@@ -1386,7 +1399,7 @@
   if (fbWelcomeConnectEl) {
     fbWelcomeConnectEl.addEventListener('click', function () {
       var savedAppId = (state.fbAppId || '').trim();
-      if (!savedAppId) {
+      if (!U.isValidFbAppId(savedAppId)) {
         switchTab('groups');
         var setupHelpEl = document.getElementById('fb-setup-help');
         if (setupHelpEl) setupHelpEl.open = true;
