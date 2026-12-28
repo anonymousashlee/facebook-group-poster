@@ -55,6 +55,70 @@ try {
   await send('Page.navigate', { url: pageUrl }); await waitReady();
   check('fresh load: compose visible', await evaluate(`!document.getElementById('panel-compose').hidden`));
 
+  // Facebook welcome (first-visit login option)
+  check('welcome: visible on fresh load', await evaluate(`!document.getElementById('fb-welcome').hidden`));
+
+  await evaluate(`(() => { window.__origSetItemWelcome = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new Error('quota'); }; return true; })()`);
+  await evaluate(`document.getElementById('fb-welcome-continue').click()`);
+  await sleep(300);
+  check('welcome: failed dismiss save keeps panel + failure toast', await evaluate(`!document.getElementById('fb-welcome').hidden && document.getElementById('toast').textContent.includes('Could not remember')`), await evaluate(`document.getElementById('toast').textContent`));
+  await evaluate(`Storage.prototype.setItem = window.__origSetItemWelcome`);
+  await evaluate(`document.getElementById('fb-welcome-continue').click()`);
+  await sleep(300);
+  await reload();
+  check('welcome: dismiss hides panel and persists across reload', await evaluate(`document.getElementById('fb-welcome').hidden === true`));
+
+  await evaluate(`localStorage.removeItem('fgp-state-v1')`);
+  await reload();
+  check('welcome: visible again after state cleared', await evaluate(`!document.getElementById('fb-welcome').hidden`));
+  await evaluate(`document.getElementById('fb-welcome-connect').click()`);
+  await sleep(300);
+  check('welcome: no-App-ID login routes to Groups setup with focus', await evaluate(`!document.getElementById('panel-groups').hidden && document.getElementById('fb-setup-help').open === true && document.activeElement.id === 'fb-app-id'`), await evaluate(`document.activeElement && document.activeElement.id`));
+
+  await evaluate(`localStorage.setItem('fgp-state-v1', JSON.stringify({ fbAppId: '12345' }))`);
+  await reload();
+  check('welcome: visible with saved App ID', await evaluate(`!document.getElementById('fb-welcome').hidden`));
+  await evaluate(`(() => {
+    window.__origFetchWelcome = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes('graph.facebook.com')) {
+        let body = {};
+        if (u.includes('/me/groups')) body = { data: [] };
+        else if (u.includes('/me')) body = { name: 'Test User' };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return window.__origFetchWelcome(url, opts);
+    };
+    if (!document.getElementById('facebook-jssdk')) {
+      const s = document.createElement('script');
+      s.id = 'facebook-jssdk';
+      document.head.appendChild(s);
+    }
+    window.__FGP_TEST_SEAM = true;
+    const fakeAuth = { accessToken: 'fake-token', userID: '42', grantedScopes: 'public_profile,email,groups_access_member_info', expiresIn: 3600 };
+    const fakeFB = {
+      init() {},
+      login(cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
+      getLoginStatus(cb) { cb({ status: 'connected', authResponse: fakeAuth }); },
+      logout(cb) { cb({}); }
+    };
+    try { Object.defineProperty(window, 'FB', { value: fakeFB, configurable: true, writable: true }); }
+    catch (e) { window.FB = fakeFB; }
+    return true;
+  })()`);
+  await evaluate(`document.getElementById('fb-welcome-connect').click()`);
+  let welcomeLoginOk = false;
+  for (let i = 0; i < 20 && !welcomeLoginOk; i++) {
+    welcomeLoginOk = await evaluate(`document.getElementById('fb-welcome').hidden === true && document.getElementById('fb-status').textContent.includes('Test User')`);
+    if (!welcomeLoginOk) await sleep(300);
+  }
+  check('welcome: login dismisses welcome even with 0 synced groups', welcomeLoginOk, await evaluate(`document.getElementById('fb-status').textContent`));
+
+  // Clean up welcome fake-login state so the checks below start as on a fresh profile
+  await evaluate(`(() => { window.sessionStorage.removeItem('fgp-fb-session-v1'); localStorage.removeItem('fgp-state-v1'); return true; })()`);
+  await reload();
+
   // Corrupt storage boot (Task 2 deferred item)
   await evaluate(`localStorage.setItem('fgp-state-v1', '{corrupt json')`);
   await reload();

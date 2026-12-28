@@ -25,6 +25,13 @@ For the groups **you are a member of** (not just groups you admin).
 
 ## Connect Facebook (optional)
 
+On a first visit, a welcome panel at the top of the page offers
+**Login with Facebook** first (if no App ID is saved yet, it takes you
+to the App-ID setup in the Groups tab) or **Continue manually**. The
+panel is only an option, never a wall: it disappears once you dismiss
+it or connect, and you can connect anytime later via the Connect
+Facebook card in the Groups tab.
+
 The Groups tab has a **Connect Facebook** card. It logs you in with
 Facebook (in Facebook's own dialog — this app never sees your
 password) and syncs groups via the Graph API into the same list:
@@ -182,6 +189,11 @@ Automated/headless checks (run by the developer):
       empty Groups/Queue states visible).
 - [x] Mobile viewport (390px) shows all three tabs without
       horizontal scrolling.
+- [x] Welcome checks: panel visible on fresh load, a failed dismiss
+      save keeps it with the failure toast, dismissal persists across
+      reloads, clearing state brings it back, Login with no App ID
+      routes to Groups setup with focus, and a saved-App-ID login
+      dismisses it even when the sync returns 0 groups.
 - [x] Headless Chrome interaction checks at 390px emulation:
       corrupt-storage boot, draft and media persistence across
       reload, garbage group rejected / valid group added, queue
@@ -209,6 +221,10 @@ automated here):
 - [ ] Connect Facebook (grant on Facebook's dialog), tap Sync now
       and read the result line — including the "returned 0 groups"
       case, where your manual groups must remain untouched.
+- [ ] Fresh profile (clear site data): the welcome panel shows →
+      Continue manually hides it across reloads → clear site data
+      again → Login with Facebook from the welcome reaches
+      Facebook's dialog after App-ID setup.
 - [ ] Reload with Auto-sync on (syncs once, no popup); Disconnect —
       status returns to Not connected and the session token is gone.
 - [ ] Run the bookmarklet on the real Your Groups page (desktop
