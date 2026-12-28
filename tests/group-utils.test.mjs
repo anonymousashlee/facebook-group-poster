@@ -27,3 +27,48 @@ test('mediaKind classifies by mime', () => {
   assert.equal(U.mediaKind('video/mp4'), 'video');
   assert.equal(U.mediaKind('application/pdf'), null);
 });
+test('createUid returns unique non-empty strings', () => {
+  const seen = new Set();
+  for (let i = 0; i < 100; i++) {
+    const id = U.createUid();
+    assert.equal(typeof id, 'string');
+    assert.ok(id.length > 0);
+    seen.add(id);
+  }
+  assert.equal(seen.size, 100);
+});
+test('normalizeState returns defaults for null/garbage', () => {
+  const d = U.normalizeState(null);
+  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30 });
+  assert.deepEqual(U.normalizeState('junk'), d);
+  assert.deepEqual(U.normalizeState(42), d);
+});
+test('normalizeState merges defaults and drops bad fields', () => {
+  const s = U.normalizeState({
+    postText: 123,
+    postLink: 'https://x.example',
+    groups: 'nope',
+    records: null,
+    media: [{ uid: 'm1', name: 'a.jpg', kind: 'image', mime: 'image/jpeg', size: 10 }, { bad: true }],
+    delaySeconds: 999,
+  });
+  assert.equal(s.postText, '');
+  assert.equal(s.postLink, 'https://x.example');
+  assert.deepEqual(s.groups, []);
+  assert.deepEqual(s.records, {});
+  assert.deepEqual(s.media, [{ uid: 'm1', name: 'a.jpg', kind: 'image', mime: 'image/jpeg', size: 10 }]);
+  assert.equal(s.delaySeconds, 30);
+});
+test('normalizeState preserves valid groups and delay choices', () => {
+  const s = U.normalizeState({
+    postText: 'Hi',
+    groups: [{ uid: 'g1', fbId: '123' }],
+    delaySeconds: 60,
+  });
+  assert.equal(s.postText, 'Hi');
+  assert.equal(s.delaySeconds, 60);
+  assert.equal(s.groups.length, 1);
+  assert.equal(s.groups[0].enabled, true);
+  assert.equal(s.groups[0].name, '123');
+  assert.equal(s.groups[0].url, 'https://www.facebook.com/groups/123/');
+});
