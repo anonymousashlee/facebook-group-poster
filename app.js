@@ -1252,22 +1252,25 @@
     'var a=anchors[i],href=a.href||a.getAttribute("href")||"",m=href.match(/\\/groups\\/([^\\/?#]+)/);',
     'if(!m)continue;',
     'var fbId=m[1];try{fbId=decodeURIComponent(fbId);}catch(e){}',
-    'if(/^(joins|feed|search|discover|create)$/i.test(fbId)||seen[fbId])continue;',
+    'if(/^(joins|feed|search|discover|create)$/i.test(fbId))continue;',
     'var name=(a.textContent||a.getAttribute("aria-label")||"").trim().replace(/\\s+/g," ");',
     'if(!name&&a.parentElement){var t=(a.parentElement.innerText||"").split("\\n")[0].trim();if(t&&t.length<120)name=t;}',
-    'if(!name)name=fbId;',
-    'seen[fbId]={fbId:fbId,name:name,url:"https://www.facebook.com/groups/"+fbId+"/"};',
-    'order.push(seen[fbId]);',
+    'if(!seen[fbId]){seen[fbId]={fbId:fbId,url:"https://www.facebook.com/groups/"+fbId+"/",names:[]};order.push(seen[fbId]);}',
+    'if(name&&seen[fbId].names.indexOf(name)===-1)seen[fbId].names.push(name);',
     '}',
     '}',
     'function fbNonce(){var m=location.hash.match(/fgp-sync=([A-Za-z0-9_-]+)/);return m?m[1]:"";}',
     'function fallbackCopy(text){var ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");}catch(e){}ta.remove();}',
+    'function cleanName(n){n=(n||"").replace(/^Unread(?=\\S)/,"").trim();n=n.replace(/\\s*-?\\.\\d+[mhd]$/i,"").trim();n=n.replace(/[-.]\\s*$/,"").trim();return n;}',
+    'function isNotif(n){return /approved your post|reacted to your|commented on your/i.test(n);}',
+    'function pickName(list){var clean=[];for(var i=0;i<list.length;i++){var c=cleanName(list[i]);if(c&&clean.indexOf(c)===-1)clean.push(c);}var good=clean.filter(function(n){return !isNotif(n);});var pool=good.length?good:clean;return pool.length?pool[0]:"";}',
     'function send(){',
-    'var payload={type:"fgp-groups-import",version:1,nonce:fbNonce(),groups:order};',
+    'var finalGroups=order.map(function(g){return {fbId:g.fbId,name:pickName(g.names)||g.fbId,url:g.url};});',
+    'var payload={type:"fgp-groups-import",version:1,nonce:fbNonce(),groups:finalGroups};',
     'var text=JSON.stringify(payload),how="copied";',
     'if(fbNonce()&&window.opener&&!window.opener.closed){try{window.opener.postMessage(payload,APP_ORIGIN);how="sent to the app tab if it is still open";}catch(e){}}',
     'if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).catch(function(){fallbackCopy(text);});}else{fallbackCopy(text);}',
-    'alert("Found "+order.length+" groups — "+how+". If nothing appears in Group Poster, paste the copied JSON there.");',
+    'alert("Found "+finalGroups.length+" groups — "+how+". If nothing appears in Group Poster, paste the copied JSON there.");',
     '}',
     'function step(){collect();if(order.length===last){stable++;}else{stable=0;}last=order.length;rounds++;if(stable>=3||rounds>=40){send();return;}window.scrollBy(0,Math.floor(window.innerHeight*0.9));setTimeout(step,450);}',
     'step();',
@@ -1376,6 +1379,10 @@
     pageImportBtnEl.addEventListener('click', function () {
       var boxText = pagePasteBoxEl ? (pagePasteBoxEl.textContent || '') : '';
       var text = lastPastedText || boxText;
+      if (/^\s*javascript:/i.test(text || '')) {
+        setPageResult('That is the bookmarklet code itself — paste it as a bookmark URL (see steps above), then run the bookmarklet on Your Groups. Or paste the JSON it copies there.');
+        return;
+      }
       var imported = U.extractGroupsFromJson(text);
       if (!imported && lastPastedHtml) imported = parsePastedHtmlGroups(lastPastedHtml);
       if (!imported || !imported.length) imported = U.extractGroupsFromText(text);

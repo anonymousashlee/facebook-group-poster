@@ -518,6 +518,12 @@ try {
   await sleep(400);
   check('empty paste imports nothing', await evaluate(`document.getElementById('page-import-result').textContent.includes('No group links found')`) && (await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length`)) === beforeEmptyCount, String(beforeEmptyCount));
 
+  await evaluate(`(() => { const box = document.getElementById('page-paste-box'); box.focus(); const dt = new DataTransfer(); dt.setData('text/plain', 'javascript:(function()%7Breturn%201%7D)();'); dt.setData('text/html', ''); box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+  await sleep(200);
+  await evaluate(`document.getElementById('page-import-btn').click()`);
+  await sleep(400);
+  check('paste of bookmarklet code explains itself', await evaluate(`document.getElementById('page-import-result').textContent.includes('bookmarklet code itself')`) && (await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).groups.length`)) === beforeEmptyCount, await evaluate(`document.getElementById('page-import-result').textContent`));
+
   // Bookmarklet execution against a fake Your Groups DOM (iframe)
   await evaluate(`(() => {
     const frame = document.createElement('iframe');
@@ -532,6 +538,9 @@ try {
       '<div><a href="/groups/333000/"></a>Parent Named Group\\nsecond line</div>' +
       '<a href="/groups/JOINS/">Joins</a>' +
       '<a href="https://www.facebook.com/groups/111000/">Dup Cars</a>' +
+      '<a href="/groups/444000/">UnreadSara Rao approved your post in Real Group Four.2h</a>' +
+      '<a href="https://www.facebook.com/groups/444000/">Real Group Four</a>' +
+      '<a href="/groups/555000/">UnreadTom Lee reacted to your photo in Only Notif Group.1h</a>' +
       '</body></html>');
     doc.close();
     const w = frame.contentWindow;
@@ -549,8 +558,10 @@ try {
     bmPosted = await evaluate(`!!(document.getElementById('fake-fb-frame').contentWindow.__posted)`);
     if (!bmPosted) await sleep(300);
   }
-  check('bookmarklet fake-DOM run posts collected groups to app origin', bmPosted && await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; const ids = (w.__posted.groups || []).map(g => g.fbId); return w.__posted.nonce === 'TESTNONCE123' && w.__postedOrigin === window.location.origin && ids.join(',') === '111000,222000,333000' && w.__posted.groups[0].name === 'Fake Cars' && w.__posted.groups[1].name === 'Fake Bikes' && w.__posted.groups[2].name === 'Parent Named Group'; })()`));
-  check('bookmarklet always copies clipboard backup', await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; let ids = []; try { ids = JSON.parse(w.__clip).groups.map(g => g.fbId); } catch (e) {} return ids.join(',') === '111000,222000,333000' && w.__alertMsg.includes('Found 3 groups'); })()`));
+  check('bookmarklet fake-DOM run posts collected groups to app origin', bmPosted && await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; const ids = (w.__posted.groups || []).map(g => g.fbId); return w.__posted.nonce === 'TESTNONCE123' && w.__postedOrigin === window.location.origin && ids.join(',') === '111000,222000,333000,444000,555000' && w.__posted.groups[0].name === 'Fake Cars' && w.__posted.groups[1].name === 'Fake Bikes' && w.__posted.groups[2].name === 'Parent Named Group'; })()`));
+  check('bookmarklet prefers real name link over notification text', bmPosted && await evaluate(`(() => { const g = (document.getElementById('fake-fb-frame').contentWindow.__posted.groups || []).find(x => x.fbId === '444000'); return !!g && g.name === 'Real Group Four'; })()`), await evaluate(`JSON.stringify((document.getElementById('fake-fb-frame').contentWindow.__posted.groups||[]).find(x=>x.fbId==='444000')||null)`));
+  check('bookmarklet cleans Unread prefix and time suffix when only notification text exists', bmPosted && await evaluate(`(() => { const g = (document.getElementById('fake-fb-frame').contentWindow.__posted.groups || []).find(x => x.fbId === '555000'); return !!g && g.name === 'Tom Lee reacted to your photo in Only Notif Group'; })()`), await evaluate(`JSON.stringify((document.getElementById('fake-fb-frame').contentWindow.__posted.groups||[]).find(x=>x.fbId==='555000')||null)`));
+  check('bookmarklet always copies clipboard backup', await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; let ids = []; try { ids = JSON.parse(w.__clip).groups.map(g => g.fbId); } catch (e) {} return ids.join(',') === '111000,222000,333000,444000,555000' && w.__alertMsg.includes('Found 5 groups'); })()`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
