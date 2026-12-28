@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Facebook Group Poster</title>
+<meta name="description" content="Compose a post once, then step through your Facebook groups one by one.">
+<meta name="theme-color" content="#1877f2">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Group Poster">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="app-header">
+  <h1>Facebook Group Poster</h1>
+  <p class="subtitle">Compose once, then post to your groups one by one.</p>
+</header>
+
+<nav class="tab-bar" aria-label="App sections">
+  <button type="button" class="tab-btn is-active" data-tab="compose">Compose</button>
+  <button type="button" class="tab-btn" data-tab="groups">Groups</button>
+  <button type="button" class="tab-btn" data-tab="queue">Queue</button>
+</nav>
+
+<main>
+  <section id="panel-compose" class="panel" aria-labelledby="compose-heading">
+    <h2 id="compose-heading">Compose your post</h2>
+
+    <label for="post-text">Post text <span class="optional">(optional if you share a link below)</span></label>
+    <textarea id="post-text" rows="7" placeholder="Write the post you want to share to every group…"></textarea>
+
+    <label for="post-link">Photo / video link to share <span class="optional">(optional)</span></label>
+    <input id="post-link" type="url" inputmode="url" autocomplete="off" placeholder="Paste a photo, video, or page link…">
+    <p class="hint">Paste a photo, video, or page link to share it — Facebook previews the link when you paste it in the group. Text is optional when sharing a link.</p>
+
+    <label>Photos / videos</label>
+    <input id="media-input" type="file" accept="image/*,video/*" multiple hidden>
+    <button type="button" id="media-add-btn" class="btn btn-secondary">Add photos / videos</button>
+    <p id="media-note" class="hint" hidden>Facebook allows one video per post — you will attach one video per group.</p>
+    <div id="media-list" class="media-list" aria-live="polite"></div>
+    <p class="hint">You will re-select these same photos/videos in Facebook when posting. They stay in this app as your ordered reference.</p>
+  </section>
+
+  <section id="panel-groups" class="panel" aria-labelledby="groups-heading" hidden>
+    <h2 id="groups-heading">Your groups</h2>
+    <p class="hint">Add each group by pasting its Facebook group link (or its group id). Tick the groups to include in this round.</p>
+
+    <label for="group-name">Group name <span class="optional">(optional)</span></label>
+    <input id="group-name" type="text" autocomplete="off" placeholder="e.g. Pune Deals — leave blank to use the link">
+
+    <label for="group-url">Group link or id</label>
+    <input id="group-url" type="text" inputmode="url" autocomplete="off" placeholder="https://www.facebook.com/groups/…">
+    <button type="button" id="group-add-btn" class="btn btn-primary">Add group</button>
+
+    <p id="group-empty" class="empty">No groups yet. Find a group in Facebook, copy its link, and paste it here.</p>
+    <ul id="group-list" class="group-list"></ul>
+  </section>
+
+  <section id="panel-queue" class="panel" aria-labelledby="queue-heading" hidden>
+    <h2 id="queue-heading">Post to groups</h2>
+    <p id="progress-text" class="progress-text">No groups selected yet.</p>
+    <div id="progress-bar" class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="progress-fill"></div>
+    </div>
+
+    <div id="queue-current" class="queue-current"></div>
+
+    <div class="queue-actions">
+      <button type="button" id="btn-copy-open" class="btn btn-primary">Copy &amp; open group</button>
+      <a id="group-open-link" class="btn btn-secondary" href="#" target="_blank" rel="noopener" hidden>Open group in Facebook</a>
+      <button type="button" id="btn-copy-only" class="btn btn-secondary">Copy post only</button>
+    </div>
+
+    <div class="status-actions" aria-label="Mark this group">
+      <button type="button" id="btn-posted" class="btn btn-posted">✓ Posted</button>
+      <button type="button" id="btn-pending" class="btn btn-pending">Pending approval</button>
+      <button type="button" id="btn-skipped" class="btn btn-skipped">Skipped</button>
+    </div>
+
+    <label for="delay-select">Wait between groups</label>
+    <select id="delay-select">
+      <option value="0">No wait</option>
+      <option value="30" selected>30 seconds</option>
+      <option value="60">60 seconds</option>
+      <option value="120">2 minutes</option>
+    </select>
+    <p id="delay-hint" class="hint" aria-live="polite"></p>
+
+    <h3>All groups in this round</h3>
+    <ol id="queue-list" class="queue-list"></ol>
+
+    <div class="session-tools">
+      <button type="button" id="btn-reset-round" class="btn btn-ghost">Start a new round</button>
+      <button type="button" id="btn-clear-media" class="btn btn-ghost">Delete saved photos/videos</button>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="group-utils.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
