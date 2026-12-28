@@ -64,7 +64,11 @@ password) and syncs groups via the Graph API into the same list:
   the connecting app; the old permission to list all joined groups
   was removed after Graph API v3.2. A sync may therefore return
   **0 groups** — the app says so plainly and your manually added
-  groups are untouched. Manual adding below always works.
+  groups are untouched. Manual adding below always works. The
+  login itself requests only `public_profile` and `email`: on a
+  plain login app, Meta rejects `groups_access_member_info` as an
+  invalid scope (it needs a separate Groups use case with review),
+  so asking for it would break the dialog entirely.
 
 ## Import all my groups from the Facebook page
 
