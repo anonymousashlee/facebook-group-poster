@@ -88,8 +88,69 @@
       groups: groups,
       records: records,
       media: media,
-      delaySeconds: ALLOWED_DELAYS.indexOf(src.delaySeconds) !== -1 ? src.delaySeconds : 30
+      delaySeconds: ALLOWED_DELAYS.indexOf(src.delaySeconds) !== -1 ? src.delaySeconds : 30,
+      fbAppId: typeof src.fbAppId === 'string' ? src.fbAppId.trim() : '',
+      fbAutoSync: typeof src.fbAutoSync === 'boolean' ? src.fbAutoSync : true,
+      fbLastSyncAt: typeof src.fbLastSyncAt === 'string' ? src.fbLastSyncAt : ''
     };
+  }
+
+  function normalizeApiGroups(list) {
+    var out = [];
+    var seen = {};
+    if (!Array.isArray(list)) return out;
+    list.forEach(function (e) {
+      if (!isPlainObject(e)) return;
+      var fbId = (typeof e.id === 'string' && e.id.trim()) ? e.id.trim()
+        : (typeof e.id === 'number' && isFinite(e.id)) ? String(e.id) : '';
+      if (!fbId || seen[fbId]) return;
+      seen[fbId] = true;
+      var name = (typeof e.name === 'string' && e.name.trim()) ? e.name.trim() : fbId;
+      out.push({ fbId: fbId, name: name });
+    });
+    return out;
+  }
+
+  function mergeSyncedGroups(existing, fetched, makeUid) {
+    var groups = Array.isArray(existing) ? existing.slice() : [];
+    var uidFn = typeof makeUid === 'function' ? makeUid : createUid;
+    var valid = [];
+    var seen = {};
+    (Array.isArray(fetched) ? fetched : []).forEach(function (f) {
+      if (!isPlainObject(f)) return;
+      var fbId = (typeof f.fbId === 'string' && f.fbId.trim()) ? f.fbId.trim()
+        : (typeof f.id === 'string' && f.id.trim()) ? f.id.trim()
+        : (typeof f.id === 'number' && isFinite(f.id)) ? String(f.id) : '';
+      if (!fbId || seen[fbId]) return;
+      seen[fbId] = true;
+      valid.push({ fbId: fbId, name: (typeof f.name === 'string' && f.name.trim()) ? f.name.trim() : fbId });
+    });
+    var added = 0;
+    var updated = 0;
+    valid.forEach(function (f) {
+      var idx = -1;
+      for (var i = 0; i < groups.length; i++) {
+        if (groups[i] && groups[i].fbId === f.fbId) { idx = i; break; }
+      }
+      if (idx === -1) {
+        groups.push({ uid: uidFn(), name: f.name, fbId: f.fbId, url: buildGroupUrl(f.fbId), enabled: true });
+        added++;
+      } else {
+        var g = groups[idx];
+        if (g.name !== f.name) updated++;
+        groups[idx] = { uid: g.uid, name: f.name, fbId: g.fbId, url: buildGroupUrl(g.fbId), enabled: g.enabled };
+      }
+    });
+    return { groups: groups, returned: valid.length, added: added, updated: updated };
+  }
+
+  function hasGrantedScope(granted, scope) {
+    if (!scope) return false;
+    var list = [];
+    if (typeof granted === 'string') list = granted.split(',');
+    else if (Array.isArray(granted)) list = granted;
+    else return false;
+    return list.some(function (s) { return typeof s === 'string' && s.trim() === scope; });
   }
 
   function planCopyAttempts(opts) {
@@ -140,6 +201,9 @@
     composePostText: composePostText,
     mediaKind: mediaKind,
     normalizeState: normalizeState,
+    normalizeApiGroups: normalizeApiGroups,
+    mergeSyncedGroups: mergeSyncedGroups,
+    hasGrantedScope: hasGrantedScope,
     planCopyAttempts: planCopyAttempts,
     firstPendingGroup: firstPendingGroup,
     progressSummary: progressSummary,

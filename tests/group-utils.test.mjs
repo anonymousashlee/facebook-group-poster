@@ -39,7 +39,7 @@ test('createUid returns unique non-empty strings', () => {
 });
 test('normalizeState returns defaults for null/garbage', () => {
   const d = U.normalizeState(null);
-  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30 });
+  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '' });
   assert.deepEqual(U.normalizeState('junk'), d);
   assert.deepEqual(U.normalizeState(42), d);
 });
@@ -120,4 +120,40 @@ test('planCopyAttempts: copy-and-open tries combined first only with photo + Cli
   assert.equal(U.planCopyAttempts({ allowCombined: true, hasPhoto: true, hasClipboardItem: true, hasWriteText: true })[0], 'combined');
   assert.equal(U.planCopyAttempts({ allowCombined: true, hasPhoto: false, hasClipboardItem: true, hasWriteText: true })[0], 'text');
   assert.equal(U.planCopyAttempts({ allowCombined: true, hasPhoto: true, hasClipboardItem: false, hasWriteText: false })[0], 'textarea');
+});
+test('normalizeState preserves fb fields and defaults bad ones', () => {
+  const s = U.normalizeState({ fbAppId: ' 12345 ', fbAutoSync: false, fbLastSyncAt: '2026-12-29T00:00:00Z' });
+  assert.equal(s.fbAppId, '12345'); assert.equal(s.fbAutoSync, false); assert.equal(s.fbLastSyncAt, '2026-12-29T00:00:00Z');
+  const d = U.normalizeState({ fbAppId: 123, fbAutoSync: 'yes', fbLastSyncAt: 9 });
+  assert.equal(d.fbAppId, ''); assert.equal(d.fbAutoSync, true); assert.equal(d.fbLastSyncAt, '');
+});
+test('normalizeApiGroups maps, coerces and dedupes Graph entries', () => {
+  assert.deepEqual(
+    U.normalizeApiGroups([{ id: '111', name: ' Cars ' }, { id: '222' }, { id: '111', name: 'Dup' }, { name: 'noid' }, 'junk', { id: 333, name: 'Num' }]),
+    [{ fbId: '111', name: 'Cars' }, { fbId: '222', name: '222' }, { fbId: '333', name: 'Num' }]);
+  assert.deepEqual(U.normalizeApiGroups(null), []);
+});
+test('mergeSyncedGroups adds new, refreshes matched, leaves absent untouched', () => {
+  let n = 0; const makeUid = () => 'new' + (++n);
+  const existing = [
+    { uid: 'u1', name: 'Old Name', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: false },
+    { uid: 'u2', name: 'Keep', fbId: '999', url: 'https://www.facebook.com/groups/999/', enabled: true },
+  ];
+  const r = U.mergeSyncedGroups(existing, [{ fbId: '111', name: 'Cars' }, { fbId: '222', name: 'Bikes' }], makeUid);
+  assert.equal(r.returned, 2); assert.equal(r.added, 1); assert.equal(r.updated, 1);
+  assert.equal(r.groups.length, 3);
+  assert.deepEqual(r.groups[0], { uid: 'u1', name: 'Cars', fbId: '111', url: 'https://www.facebook.com/groups/111/', enabled: false });
+  assert.deepEqual(r.groups[1], existing[1]);
+  assert.deepEqual(r.groups[2], { uid: 'new1', name: 'Bikes', fbId: '222', url: 'https://www.facebook.com/groups/222/', enabled: true });
+});
+test('mergeSyncedGroups with empty fetch changes nothing', () => {
+  const existing = [{ uid: 'u1', name: 'Keep', fbId: '9', url: 'https://www.facebook.com/groups/9/', enabled: true }];
+  const r = U.mergeSyncedGroups(existing, [], U.createUid);
+  assert.deepEqual(r, { groups: existing, returned: 0, added: 0, updated: 0 });
+});
+test('hasGrantedScope handles string, array and null', () => {
+  assert.equal(U.hasGrantedScope('public_profile,email', 'groups_access_member_info'), false);
+  assert.equal(U.hasGrantedScope('public_profile, groups_access_member_info', 'groups_access_member_info'), true);
+  assert.equal(U.hasGrantedScope(['email'], 'email'), true);
+  assert.equal(U.hasGrantedScope(null, 'email'), false);
 });
