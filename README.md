@@ -23,6 +23,33 @@ For the groups **you are a member of** (not just groups you admin).
    wait between groups (30s by default, changeable) is shown as a
    hint — it never locks you out.
 
+## Connect Facebook (optional)
+
+The Groups tab has a **Connect Facebook** card. It logs you in with
+Facebook (in Facebook's own dialog — this app never sees your
+password) and syncs groups via the Graph API into the same list:
+
+1. Create a free app at [developers.facebook.com](https://developers.facebook.com)
+   (My Apps → Create App), logged in as you.
+2. Add the **Facebook Login** product, then set **Valid OAuth
+   Redirect URIs** to exactly these, one per line:
+   - `https://anonymousashlee.github.io/facebook-group-poster/`
+   - `http://localhost:8000/`
+3. Paste the app's **App ID** into the card → Save App ID →
+   **Connect Facebook** → **Sync groups now** (or leave
+   **Auto-sync** on: it syncs once when the page loads while connected).
+
+- The App ID is not a secret — it is stored only in this browser.
+  There is no App Secret or client secret anywhere, and the access
+  token lives only in session storage. **Disconnect** clears it;
+  to revoke the app entirely, use Facebook Settings → Apps and
+  websites.
+- **Honest limitation:** Meta's API only returns groups created by
+  the connecting app; the old permission to list all joined groups
+  was removed after Graph API v3.2. A sync may therefore return
+  **0 groups** — the app says so plainly and your manually added
+  groups are untouched. Manual adding below always works.
+
 ## Important limits (by design)
 
 - **No Facebook login, no password, no automated posting.** Facebook
@@ -119,3 +146,10 @@ automated here):
       Delete saved photos/videos.
 - [ ] On iOS Safari: Copy & open opens the Facebook app; if a popup
       is ever blocked, the "Open group in Facebook" button works.
+- [ ] Create your Meta app, add both redirect URIs above, paste the
+      App ID, reload — it should still be there.
+- [ ] Connect Facebook (grant on Facebook's dialog), tap Sync now
+      and read the result line — including the "returned 0 groups"
+      case, where your manual groups must remain untouched.
+- [ ] Reload with Auto-sync on (syncs once, no popup); Disconnect —
+      status returns to Not connected and the session token is gone.
