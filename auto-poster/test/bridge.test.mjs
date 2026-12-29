@@ -1,0 +1,175 @@
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig } from '../src/config.js';
+import { createResultStore } from '../src/store.js';
+import { createBridge } from '../src/bridge.js';
+
+let tmp, store, config, bridge, base, visited, scripted;
+
+const ROUND = (ids, extra = {}) => ({
+  version: 1, text: 'Hi', link: '', composed: 'Hi',
+  groups: ids.map((fbId) => ({ uid: 'u' + fbId, fbId, name: 'G' + fbId, url: 'https://www.facebook.com/groups/' + fbId + '/' })),
+  media: [],
+  ...extra,
+});
+
+async function postRound(round, headers = {}) {
+  return fetch(base + '/round', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(round),
+  });
+}
+
+async function waitDone() {
+  for (let i = 0; i < 100; i++) {
+    const r = await fetch(base + '/status');
+    const s = await r.json();
+    if (s.state !== 'running') return s;
+    await new Promise((res) => setTimeout(res, 20));
+  }
+  throw new Error('run did not finish');
+}
+
+before(async () => {
+  tmp = mkdtempSync(join(tmpdir(), 'fgp-bridge-'));
+  store = createResultStore(join(tmp, 'results'));
+  config = loadConfig({ delayMinSec: 0, delayMaxSec: 0, cooldownSec: 60, resultsDir: join(tmp, 'results'), profileDir: join(tmp, 'profile') });
+  bridge = createBridge({
+    config,
+    store,
+    sessionFactory: async () => ({
+      async postToGroup(group) {
+        visited.push(group.fbId);
+        const s = scripted[group.fbId];
+        if (typeof s === 'function') return s();
+        return s || { outcome: 'posted' };
+      },
+      async close() {},
+    }),
+    runnerDeps: { sleep: async () => {} },
+  });
+  const { port } = await bridge.listen(0);
+  base = `http://127.0.0.1:${port}`;
+});
+
+after(async () => {
+  await bridge.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+beforeEach(() => { visited = []; scripted = {}; });
+
+test('health shape with cooldown 0 initially', async () => {
+  const r = await fetch(base + '/health');
+  assert.equal(r.status, 200);
+  const h = await r.json();
+  assert.equal(h.ok, true);
+  assert.equal(h.config.cooldownSec, 60);
+  assert.equal(h.config.dryRun, true);
+  // No live run has happened in this process yet (dry-run default), so 0.
+  assert.equal(h.cooldownRemainingSec, 0);
+  assert.equal(h.runActive, false);
+});
+
+test('round happy path: 202, poll to done, results match', async () => {
+  scripted = { '222': { outcome: 'pending' } };
+  const r = await postRound(ROUND(['111', '222']));
+  assert.equal(r.status, 202);
+  const accepted = await r.json();
+  assert.ok(accepted.runId);
+  const status = await waitDone();
+  assert.equal(status.state, 'done');
+  assert.equal(status.runId, accepted.runId);
+  const results = await (await fetch(base + '/results')).json();
+  assert.deepEqual(results.results.map((x) => x.fbId + ':' + x.outcome), ['111:posted', '222:pending']);
+});
+
+test('second POST while running -> 409', async () => {
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  scripted = { '111': async () => { await gate; return { outcome: 'posted' }; } };
+  const p1 = postRound(ROUND(['111', '222']));
+  const first = await p1;
+  assert.equal(first.status, 202);
+  // Wait until the runner is actually inside the gated first group.
+  for (let i = 0; i < 100 && visited.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(visited, ['111']);
+  const r2 = await postRound(ROUND(['333']));
+  assert.equal(r2.status, 409);
+  release();
+  await waitDone();
+});
+
+test('validation failures are 422 with reasons', async () => {
+  let r = await postRound(ROUND(['111'], { composed: '', text: '', link: '' }));
+  assert.equal(r.status, 422);
+  assert.ok((await r.json()).reasons.some((x) => x.includes('composed')));
+
+  r = await postRound(ROUND(Array.from({ length: 201 }, (_, i) => String(i + 1))));
+  assert.equal(r.status, 422);
+
+  r = await postRound(ROUND(['111', '111']));
+  assert.equal(r.status, 422);
+  assert.ok((await r.json()).reasons.some((x) => x.includes('duplicate')));
+
+  r = await postRound(ROUND(['111'], { media: [{ name: 'a.jpg', mime: 'image/jpeg', base64: '!!!not-base64!!!' }] }));
+  assert.equal(r.status, 422);
+  assert.ok((await r.json()).reasons.some((x) => x.includes('base64')));
+
+  r = await postRound(ROUND(['111'], { media: [{ name: 'big.mov', mime: 'video/quicktime', size: 26214401, base64: 'AAAA' }] }));
+  assert.equal(r.status, 422);
+  assert.ok((await r.json()).reasons.some((x) => x.includes('media-too-large')));
+
+  r = await postRound({ version: 2, composed: 'x', groups: ROUND(['1']).groups, media: [] });
+  assert.equal(r.status, 422);
+});
+
+test('CORS: allowed origin gets ACAO, evil origin does not', async () => {
+  const ok = await fetch(base + '/health', { headers: { Origin: 'https://anonymousashlee.github.io' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://anonymousashlee.github.io');
+  assert.equal(ok.headers.get('access-control-allow-private-network'), 'true');
+  const evil = await fetch(base + '/health', { headers: { Origin: 'https://evil.example' } });
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+});
+
+test('cooldown gate: live run then immediate live resend -> 409 cooldown; dry-run exempt', async () => {
+  // config.dryRun is true by default; a live round needs dryRun:false config.
+  // This bridge shares config, so flip it for this test and restore after.
+  const prev = config.dryRun;
+  config.dryRun = false;
+  try {
+    let r = await postRound(ROUND(['111']));
+    assert.equal(r.status, 202);
+    await waitDone();
+    r = await postRound(ROUND(['222']));
+    if (r.status === 202) { await waitDone(); }
+    assert.equal(r.status, 409);
+    const body = await r.json();
+    assert.equal(body.error, 'cooldown');
+    assert.ok(body.retryAfterSec > 0 && body.retryAfterSec <= 60);
+    const h = await (await fetch(base + '/health')).json();
+    assert.ok(h.cooldownRemainingSec > 0);
+    // Dry-run round is exempt from the gate.
+    config.dryRun = true;
+    r = await postRound(ROUND(['222']));
+    assert.equal(r.status, 202);
+    await waitDone();
+  } finally {
+    config.dryRun = prev;
+  }
+});
+
+test('interrupted group appears in GET /results as uncertain/interrupted', async () => {
+  store.beginRun('seeded-run', {});
+  store.markStarted('seeded-run', '999');
+  const r = await fetch(base + '/results');
+  const body = await r.json();
+  const row = body.results.find((x) => x.fbId === '999');
+  assert.ok(row, 'interrupted row present');
+  assert.equal(row.outcome, 'uncertain');
+  assert.equal(row.reason, 'interrupted');
+});

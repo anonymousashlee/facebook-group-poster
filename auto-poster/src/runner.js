@@ -17,7 +17,7 @@ export async function runRound(round, config, deps = {}) {
   if (typeof deps.sessionFactory !== 'function') throw new Error('runRound requires deps.sessionFactory');
 
   runCounter += 1;
-  const runId = `${nowIso().replace(/[^0-9A-Za-z-]/g, '')}-${runCounter}`;
+  const runId = deps.runId || `${nowIso().replace(/[^0-9A-Za-z-]/g, '')}-${runCounter}`;
   const groups = Array.isArray(round && round.groups) ? round.groups : [];
   const cap = config.maxGroupsPerRun;
   const results = [];
