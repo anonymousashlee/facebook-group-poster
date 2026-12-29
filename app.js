@@ -747,6 +747,7 @@
       var resetMsg = 'Clear all Posted / Pending / Skipped marks and start the round again?'
         + (schCount > 0 ? ' This also removes ' + schCount + ' saved schedule(s).' : '');
       if (!window.confirm(resetMsg)) return;
+      (state.schedules || []).forEach(function (s) { if (s.helperOwned) deregisterHelperSchedule(s); });
       state.records = {};
       state.schedules = [];
       var savedReset = saveState();
@@ -1601,6 +1602,18 @@
     if (btnAutoCancelEl) btnAutoCancelEl.hidden = !autoRunActive;
   }
 
+  function autoEverySec() {
+    var cfg = (autoHealth && autoHealth.config) || {};
+    if (cfg.intervalSec != null) return cfg.intervalSec;
+    if (cfg.delayMinSec != null) return cfg.delayMinSec;
+    return 30;
+  }
+
+  function autoCapSuffix() {
+    var cfg = (autoHealth && autoHealth.config) || {};
+    return cfg.maxGroupsPerRun && cfg.maxGroupsPerRun < 100000 ? ', max ' + cfg.maxGroupsPerRun + ' per run' : '';
+  }
+
   function renderAutoStatus() {
     if (autoRunActive) return;
     if (!autoHealth) {
@@ -1608,9 +1621,9 @@
     } else if (!autoHealth.config.dryRun && autoHealth.cooldownRemainingSec > 0) {
       setAutoStatus('Auto-poster ready — next live run in ' + autoHealth.cooldownRemainingSec + 's.');
     } else if (autoHealth.config.dryRun) {
-      setAutoStatus('Auto-poster ready (test run — nothing will be posted). Posts to ticked groups with ' + autoHealth.config.delayMinSec + '–' + autoHealth.config.delayMaxSec + 's between groups, max ' + autoHealth.config.maxGroupsPerRun + ' per run.');
+      setAutoStatus('Auto-poster ready (test run — nothing will be posted). Posts to every ticked group, one every ' + autoEverySec() + 's' + autoCapSuffix() + '.');
     } else {
-      setAutoStatus('Auto-poster ready — posts to ticked groups with ' + autoHealth.config.delayMinSec + '–' + autoHealth.config.delayMaxSec + 's between groups, max ' + autoHealth.config.maxGroupsPerRun + ' per run.');
+      setAutoStatus('Auto-poster ready — posts to every ticked group, one every ' + autoEverySec() + 's' + autoCapSuffix() + '.');
     }
     updateAutoButtons();
   }
@@ -1918,6 +1931,7 @@
     if (sch.status === 'overdue') return 'Overdue — its time passed while this tab was closed. Post now or pick a new time.';
     if (sch.status === 'done') return 'Done' + (sch.finishedAt ? ' · ' + new Date(sch.finishedAt).toLocaleString() : '');
     if (sch.status === 'failed') return 'Failed — ' + (sch.failReason || 'unknown reason');
+    if (sch.helperOwned) return 'Scheduled — helper will post (this tab can close)';
     return 'Scheduled';
   }
 
@@ -2028,6 +2042,7 @@
       createdAt: new Date().toISOString(),
       scheduledAt: whenIso,
       status: 'scheduled',
+      helperOwned: false,
       failReason: null,
       finishedAt: null,
       nextChunkAt: null,
@@ -2036,8 +2051,106 @@
     };
     state.schedules = (state.schedules || []).concat([sch]);
     saveSchedules();
-    setScheduleStatus('Saved — publishes ' + new Date(whenIso).toLocaleString() + ' to ' + round.groups.length + ' groups. Keep this tab open.');
-    showToast('Schedule saved for ' + new Date(whenIso).toLocaleString() + '.');
+    setScheduleStatus('Saved — registering with the helper for ' + new Date(whenIso).toLocaleString() + '…');
+    registerHelperSchedule(sch);
+  }
+
+  // Preferred owner is the desktop helper: it persists the schedule (with
+  // media bytes) and fires on time even if this tab is closed. If the
+  // helper is unreachable the row stays tab-owned and fires only while
+  // this tab is open — said out loud, never silently.
+  function registerHelperSchedule(sch) {
+    var media = (sch.round && sch.round.media) || [];
+    var payloadMedia = [];
+    var chain = Promise.resolve();
+    media.forEach(function (m) {
+      chain = chain.then(function () {
+        return mediaGet(m.uid).then(function (blob) {
+          if (!blob) throw new Error('Saved media missing on this device: ' + m.name);
+          return blobToBase64(blob).then(function (b64) {
+            payloadMedia.push({ uid: m.uid, name: m.name, kind: m.kind, mime: m.mime, size: m.size, base64: b64 });
+          });
+        });
+      });
+    });
+    return chain.then(function () {
+      return autoFetch('/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        timeoutMs: 30000,
+        body: JSON.stringify({
+          id: sch.id,
+          scheduledAt: sch.scheduledAt,
+          round: {
+            version: 1, text: sch.round.text, link: sch.round.link, composed: sch.round.composed,
+            groups: sch.round.groups, media: payloadMedia
+          }
+        })
+      });
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var row = findSchedule(sch.id) || sch;
+      row.helperOwned = true;
+      saveSchedules();
+      setScheduleStatus('Saved — the helper will post ' + new Date(sch.scheduledAt).toLocaleString() + ' to ' + sch.round.groups.length + ' groups, even if this tab is closed.');
+      showToast('Schedule saved — helper will post it on time.');
+      return true;
+    }).catch(function () {
+      var row = findSchedule(sch.id) || sch;
+      row.helperOwned = false;
+      saveSchedules();
+      setScheduleStatus('Saved in this tab only — the helper is not running, so this fires only while this tab stays open. Start the helper (it auto-starts on this Mac) to make it permanent.');
+      showToast('Schedule saved in this tab only — helper not running.');
+      return false;
+    });
+  }
+
+  function deregisterHelperSchedule(sch) {
+    if (!sch || !sch.helperOwned) return Promise.resolve(false);
+    return autoFetch('/schedule/' + encodeURIComponent(sch.id), { method: 'DELETE' })
+      .then(function (r) { return r.ok; })
+      .catch(function () { return false; });
+  }
+
+  var helperSyncBusy = false;
+  function syncHelperSchedules() {
+    if (helperSyncBusy) return Promise.resolve(false);
+    helperSyncBusy = true;
+    return autoFetch('/schedules').then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (body) {
+      var list = (body && body.schedules) || [];
+      var changed = false;
+      list.forEach(function (hs) {
+        var sch = findSchedule(hs.id);
+        if (!sch || !sch.helperOwned) return;
+        if (hs.status === 'done' && sch.status !== 'done') {
+          sch.status = 'done';
+          sch.finishedAt = hs.finishedAt || new Date().toISOString();
+          sch.failReason = null;
+          changed = true;
+        } else if (hs.status === 'failed' && sch.status !== 'failed') {
+          sch.status = 'failed';
+          sch.finishedAt = hs.finishedAt || sch.finishedAt;
+          sch.failReason = hs.failReason || 'helper run failed';
+          changed = true;
+        } else if (hs.status === 'firing' && sch.status === 'scheduled') {
+          sch.status = 'firing';
+          changed = true;
+        }
+      });
+      if (changed) {
+        saveState();
+        renderSchedules();
+        fetchAutoResults();
+      }
+      return changed;
+    }).catch(function () {
+      return false;
+    }).then(function (v) {
+      helperSyncBusy = false;
+      return v;
+    });
   }
 
   if (btnScheduleSaveEl) btnScheduleSaveEl.addEventListener('click', saveScheduleFromCompose);
@@ -2050,6 +2163,7 @@
     var sch = findSchedule(id);
     if (!sch) return;
     if (action === 'post-now') {
+      if (sch.helperOwned) { sch.helperOwned = false; deregisterHelperSchedule(sch); }
       sch.scheduledAt = new Date().toISOString();
       sch.status = 'scheduled';
       sch.failReason = null;
@@ -2077,7 +2191,9 @@
       editingScheduleId = null;
       saveState();
       renderSchedules();
+      if (sch.helperOwned) registerHelperSchedule(sch);
     } else if (action === 'cancel' || action === 'delete') {
+      deregisterHelperSchedule(sch);
       state.schedules = (state.schedules || []).filter(function (s) { return s.id !== id; });
       if (editingScheduleId === id) editingScheduleId = null;
       saveState();
@@ -2141,6 +2257,7 @@
   }
 
   function fireSchedule(sch) {
+    if (sch.helperOwned) return Promise.resolve(false);
     if (autoRunActive || autoEngineBusy) return Promise.resolve(false);
     autoEngineBusy = true;
     var remaining = U.scheduleRemainingGroups(sch, state.records);
@@ -2228,6 +2345,7 @@
   }
 
   function checkSchedules() {
+    syncHelperSchedules();
     var prevHeartbeat = readHeartbeat();
     var classified = U.applyHeartbeatRule(state.schedules || [], prevHeartbeat, Date.now());
     if (classified.changed) {
@@ -2239,6 +2357,7 @@
     if (autoRunActive || autoEngineBusy) return;
     var now = Date.now();
     var due = (state.schedules || []).filter(function (s) {
+      if (s.helperOwned) return false;
       if (s.status === 'scheduled') return Date.parse(s.scheduledAt) <= now;
       if (s.status === 'firing') return s.nextChunkAt && Date.parse(s.nextChunkAt) <= now;
       return false;

@@ -122,6 +122,9 @@ test('parseCliArgs defaults to dry-run, --live flips, rejects unknown-ish usage'
   assert.equal(b.maxGroups, 3);
   assert.equal(b.delayMinSec, 10);
   assert.equal(b.delayMaxSec, 20);
+  assert.equal(b.intervalSec, 10); // legacy --delay-min maps onto the interval
+  const c = parseCliArgs(['--round', 'r.json', '--live', '--interval', '30']);
+  assert.equal(c.intervalSec, 30);
   assert.equal(b.mediaDir, '/tmp/m');
   assert.throws(() => parseCliArgs([]), /--round/);
 });

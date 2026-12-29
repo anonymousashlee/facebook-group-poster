@@ -376,3 +376,12 @@ test('applyHeartbeatRule: open-at-due stays scheduled, closed-through-due become
   out = U.applyHeartbeatRule([SCHED({ status: 'done' })], null, due + 60000);
   assert.equal(out.schedules[0].status, 'done');
 });
+
+test('helper-owned schedules survive normalize and are never overdue', () => {
+  const sch = U.normalizeSchedules([SCHED({ helperOwned: true })])[0];
+  assert.equal(sch.helperOwned, true);
+  const due = Date.parse('2026-12-29T10:00:00.000Z');
+  const out = U.applyHeartbeatRule([sch], null, due + 60000);
+  assert.equal(out.schedules[0].status, 'scheduled');
+  assert.equal(out.changed, false);
+});

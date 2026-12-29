@@ -393,6 +393,7 @@
         createdAt: validDateString(r.createdAt) || '',
         scheduledAt: scheduledAt,
         status: status,
+        helperOwned: r.helperOwned === true,
         failReason: typeof r.failReason === 'string' && r.failReason ? r.failReason : null,
         finishedAt: validDateString(r.finishedAt),
         nextChunkAt: validDateString(r.nextChunkAt),
@@ -434,7 +435,9 @@
     var changed = false;
     var out = (Array.isArray(schedules) ? schedules : []).map(function (r) {
       var row = isPlainObject(r) ? Object.assign({}, r) : r;
-      if (!isPlainObject(row) || row.status !== 'scheduled') return row;
+      // Helper-owned rows fire from the desktop helper on time even with
+      // this tab closed, so the heartbeat rule never applies to them.
+      if (!isPlainObject(row) || row.status !== 'scheduled' || row.helperOwned) return row;
       var dueMs = Date.parse(row.scheduledAt);
       if (isNaN(dueMs) || dueMs > now) return row;
       if (hb === null || hb < dueMs - 60000) {

@@ -9,9 +9,11 @@ results come back into the app's queue marks.
 
 - **This breaks Meta's automation rules.** Automated posting can get the
   account checkpointed or restricted, especially the same post sent to many
-  groups. Slow pacing (default 45–90s between groups), a 5-group default
-  batch cap, and stop-on-security-check reduce the risk; they do not remove
-  it. Start with groups you manage, small batches, and read-only dry-runs.
+  groups. Fixed 30-second start-to-start pacing with no default batch cap
+  posts to every ticked group in one run — that pace raises checkpoint and
+  restriction risk; stop-on-security-check limits the damage but does not
+  remove it. Start with groups you manage, small batches, and read-only
+  dry-runs (set `dryRun: true` for test mode).
 - The helper never sees or stores your password. You log in on facebook.com
   in the helper's own Chrome window; the session lives in
   `.poster-profile/` on this Mac. **Never commit, copy, or share that
@@ -45,18 +47,35 @@ cp config.example.json config.json
 | Key | Default | Meaning |
 |---|---|---|
 | `port` | 17654 | Bridge port on 127.0.0.1 (app button uses the same default) |
-| `delayMinSec` / `delayMaxSec` | 45 / 90 | Random gap between groups |
-| `maxGroupsPerRun` | 5 | Chunk size per run (re-send for the next chunk) |
-| `cooldownSec` | 60 | Wait between live runs (0 disables; dry-runs exempt) |
-| `dryRun` | true | **Test mode: fills composers, posts nothing.** Set `false` only after dry-run checks pass |
+| `intervalSec` | 30 | Seconds between group post **starts** (work time counts toward it; legacy `delayMinSec` is accepted as this value) |
+| `maxGroupsPerRun` | 100000 | Chunk size per run (default: every ticked group in one run) |
+| `cooldownSec` | 0 | Wait between live runs (0 disables; dry-runs exempt) |
+| `dryRun` | true | **Test mode: fills composers, posts nothing.** Set `false` only after dry-run checks pass. This Mac's `config.json` is live (`false`) |
 | `mediaMaxBytes` | 26214400 | Per-file cap for app-button sends (25 MiB; folder mode below is uncapped) |
 
 `config.json` is gitignored and local to this Mac. Invalid JSON or values
 fail loudly at startup/start of run with the field named.
 
+## Always-on service (recommended on this Mac)
+
+```bash
+./install-service.sh              # launchd: starts at login, restarts on crash
+./install-service.sh --uninstall  # remove it
+```
+
+Logs go to `results/helper.log` / `results/helper.err.log`. With the
+service installed you never start the helper by hand: the app button
+Post now works any time, and schedules saved in the app are registered
+with the helper (persisted in `results/schedules.json` with their media)
+and fire at their due time **even if the browser tab is closed**. A
+schedule the Mac slept through by more than 6 hours fails loudly
+("missed") instead of posting late on wake. If the helper is down at
+save time, the app says the schedule is tab-only (fires only while the
+tab stays open).
+
 ## Run it (app button, recommended)
 
-1. Start the helper and leave its terminal open:
+1. Start the helper (or install the service above and skip this):
 
    ```bash
    npm start
@@ -92,7 +111,7 @@ for phone clips), send from files on disk instead:
 
    ```bash
    npm run run -- --round ~/Downloads/round.json --media-dir ~/Pictures/post-media --dry-run
-   npm run run -- --round ~/Downloads/round.json --media-dir ~/Pictures/post-media --live --delay-min 45 --delay-max 90 --max-groups 5
+   npm run run -- --round ~/Downloads/round.json --media-dir ~/Pictures/post-media --live --interval 30
    ```
 
    HEIC/HEIF photos are converted to JPEG automatically (macOS `sips`);
@@ -103,9 +122,9 @@ for phone clips), send from files on disk instead:
    CLI mode does not write back into the app — mark groups manually from
    its printed results.
 
-Scheduled posts are app-side (saved in the browser, fired by the open
-tab through this bridge) — the helper itself is unchanged and needs no
-schedule configuration.
+Scheduled posts are registered with this helper at save time (see
+"Always-on service" above): the bridge persists and fires them itself.
+Tab-owned fallback only if the helper was unreachable when saving.
 
 ## Results and screenshots
 

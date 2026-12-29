@@ -1,9 +1,11 @@
 const ABORT_REASONS = new Set(['checkpoint', 'login-required', 'rate-limited']);
 let runCounter = 0;
 
-export function randomDelaySec(config, random) {
-  const r = typeof random === 'function' ? random() : Math.random();
-  return config.delayMinSec + r * (config.delayMaxSec - config.delayMinSec);
+// Fixed start-to-start interval: whatever time the previous group's post
+// took counts toward the interval, so posts begin every intervalSec seconds.
+export function groupIntervalDelayMs(config, elapsedMs) {
+  const intervalSec = config.intervalSec ?? config.delayMinSec ?? 30;
+  return Math.max(0, Math.round(intervalSec * 1000) - Math.max(0, elapsedMs || 0));
 }
 
 export async function runRound(round, config, deps = {}) {
@@ -17,7 +19,7 @@ export async function runRound(round, config, deps = {}) {
     tick();
   });
   const sleep = deps.sleep || defaultSleep;
-  const random = deps.random || Math.random;
+  const nowMs = deps.nowMs || Date.now;
   const nowIso = deps.nowIso || (() => new Date().toISOString());
   const signal = deps.signal || { cancelled: false };
   const onProgress = deps.onProgress || (() => {});
@@ -51,12 +53,15 @@ export async function runRound(round, config, deps = {}) {
 
   try {
     const visited = groups.slice(0, cap);
+    let lastStartMs = null;
     for (let i = 0; i < visited.length; i++) {
       if (signal.cancelled) { state = 'cancelled'; break; }
       if (i > 0) {
-        await sleep(Math.round(randomDelaySec(config, random) * 1000));
+        const waitMs = groupIntervalDelayMs(config, nowMs() - lastStartMs);
+        if (waitMs > 0) await sleep(waitMs);
         if (signal.cancelled) { state = 'cancelled'; break; }
       }
+      lastStartMs = nowMs();
       const group = visited[i];
       store.markStarted(runId, group.fbId);
       let outcome;

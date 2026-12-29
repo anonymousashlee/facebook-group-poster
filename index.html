@@ -170,13 +170,13 @@
         <button type="button" id="btn-auto-cancel" class="btn btn-secondary" hidden>Stop run</button>
         <button type="button" id="btn-auto-export" class="btn btn-secondary">Export round file</button>
       </div>
-      <p class="hint">Desktop helper only: it can post to every ticked group in one paced run from its own Chrome window. Keep this tab open for scheduled posts.</p>
+      <p class="hint">Desktop helper only: it posts to every ticked group, one every 30s, from its own Chrome window. Schedules saved with the helper fire even if this tab closes.</p>
     </div>
 
     <div class="schedule-panel auto-panel">
       <h3>Scheduled posts</h3>
       <button type="button" id="btn-schedule-save" class="btn btn-secondary">Save schedule</button>
-      <p class="hint">Uses the current Compose post and ticked groups. Keep this tab open and the helper running — scheduled posts fire from this tab, and save as many as you like.</p>
+      <p class="hint">Uses the current Compose post and ticked groups. Saved with the helper, it posts at the chosen time even if this tab is closed — save as many as you like. If the helper is down it falls back to this tab only.</p>
       <p id="schedule-status" class="hint fb-result" aria-live="polite"></p>
       <ul id="schedule-list" class="schedule-list"></ul>
       <p id="schedule-empty" class="hint">No saved schedules yet.</p>

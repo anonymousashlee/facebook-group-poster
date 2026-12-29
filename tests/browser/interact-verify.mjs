@@ -617,7 +617,9 @@ try {
       if ('${mode}' === 'offline') throw new TypeError('Failed to fetch');
       const path = u.split('17654')[1] || '';
       const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
-      if (path.startsWith('/health')) return json({ ok:true, version:1, config:{delayMinSec:45,delayMaxSec:90,maxGroupsPerRun:5,cooldownSec:60,dryRun:true}, loggedIn:true, runActive:!!(window.__bridgeOpts && window.__bridgeOpts.healthRunActive), cooldownRemainingSec:0 });
+      if (path.startsWith('/health')) return json({ ok:true, version:1, config:{intervalSec:30,delayMinSec:30,delayMaxSec:30,maxGroupsPerRun:100000,cooldownSec:0,dryRun:true}, loggedIn:true, runActive:!!(window.__bridgeOpts && window.__bridgeOpts.healthRunActive), cooldownRemainingSec:0 });
+      if (path === '/schedules') return json({ schedules: (window.__bridgeOpts && window.__bridgeOpts.helperSchedules) || [] });
+      if (path.startsWith('/schedule')) { window.__schedulePosts = window.__schedulePosts || []; window.__scheduleDeletes = window.__scheduleDeletes || []; const m = (opts.method || 'GET').toUpperCase(); if (m === 'DELETE') window.__scheduleDeletes.push(path); else if (m === 'POST') { try { window.__schedulePosts.push(JSON.parse(opts.body)); } catch (e) {} } return json({ ok: true }); }
       if (path.startsWith('/round') && (opts.method || 'GET').toUpperCase() === 'POST') { window.__bridgeEvents.push('round'); window.__bridgePosts.push(JSON.parse(opts.body)); const seq = window.__bridgeOpts && window.__bridgeOpts.roundResultsList; window.__bridgeResults = seq ? (seq[Math.min(window.__bridgePosts.length - 1, seq.length - 1)] || []) : [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]; return json({ runId:'run-test' }, 202); }
       if (path.startsWith('/status')) { window.__bridgeStatusCalls++; const o = window.__bridgeOpts || {}; const done = window.__bridgeStatusCalls > 1; return json({ runId:'run-test', state: o.statusState ? o.statusState : (done ? 'done' : 'running'), currentIndex:1, currentFbId:'111', total:2, message:o.statusMessage || '' }); }
       if (path.startsWith('/results')) { window.__bridgeEvents.push('results'); return json({ runId:'run-test', results: window.__bridgeResults || [] }); }
@@ -652,6 +654,7 @@ try {
   await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
   await sleep(1500);
   check('auto-poster: online helper shows ready status', await evaluate(`document.getElementById('auto-status').textContent.includes('ready') && !document.getElementById('btn-auto-send').disabled`), await evaluate(`document.getElementById('auto-status').textContent`));
+  check('auto-poster: status promises every ticked group every 30s', await evaluate(`document.getElementById('auto-status').textContent.includes('every 30s')`), await evaluate(`document.getElementById('auto-status').textContent`));
   await evaluate(`document.getElementById('btn-auto-send').click()`);
   let autoApplied = false;
   for (let i = 0; i < 40 && !autoApplied; i++) {
@@ -709,6 +712,7 @@ try {
   await sleep(500);
   const schSaved = await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); const list = document.getElementById('schedule-list'); return !!(s.schedules && s.schedules.length === 1 && list && list.textContent.includes('2 groups') && list.querySelector('[data-sch-action="post-now"]') && list.querySelector('[data-sch-action="edit"]') && list.querySelector('[data-sch-action="cancel"]')); })()`);
   check('schedules: save snapshots round and renders row with actions', schSaved, await evaluate(`document.getElementById('schedule-list')?.textContent || ''`));
+  check('schedules: UI save registers with helper (helper-owned)', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules?.[0]?.helperOwned === true && (window.__schedulePosts || []).length >= 1; })()`), await evaluate(`JSON.stringify((window.__schedulePosts || []).map(p => p.id)) + '|' + (document.getElementById('schedule-status')?.textContent || '')`));
   await reload();
   await installBridgeStub('online');
   await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
@@ -765,6 +769,12 @@ try {
   await seedAndArm([mkSch('sch-od', [G1, G2], new Date(odDue).toISOString())], odDue - 600000);
   await sleep(1500);
   check('schedules: closed-through-due becomes overdue, zero POSTs', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'overdue' && (window.__bridgePosts || []).length === 0; })()`));
+
+  // Helper-owned row: tab engine never fires it; status syncs back from helper.
+  await seedAndArm([{ ...mkSch('sch-help', [G1, G2], new Date(Date.now() - 30000).toISOString()), helperOwned: true }], Date.now(), 'online',
+    { helperSchedules: [{ id: 'sch-help', status: 'done', finishedAt: new Date().toISOString() }] });
+  const helpDone = await waitFor(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0]?.status === 'done'`);
+  check('schedules: helper-owned row syncs done from helper without tab firing', helpDone && await evaluate(`(window.__bridgePosts || []).length === 0`), await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules?.[0]?.status || ''`));
 
   // Chunk continuation after skipped-cap.
   await seedAndArm([mkSch('sch-chunk', [G1, G2], new Date(Date.now() - 30000).toISOString())], Date.now(), 'online',

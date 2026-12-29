@@ -4,11 +4,13 @@
 and/or photos/videos — tick your groups (all synced groups start
 ticked), choose **Post now** or **Schedule at** a time, and tap the big
 **POST TO ALL GROUPS** button. With the desktop helper running (below),
-it posts to every selected group by itself; scheduled posts fire from
-the open tab at their saved times, and you can save many. The older
+it posts to every selected group by itself, one every 30s; scheduled
+posts are registered with the helper at save time and fire at their
+saved times even if this tab is closed (the helper auto-starts at login
+on this Mac — see `auto-poster/install-service.sh`). The older
 manual flow (copy per group, paste in Facebook, mark Posted/Pending/
 Skipped) still exists in the code as a fallback but is hidden from the
-simple interface. Keep this tab open while posting/scheduling.
+simple interface.
 
 For the groups **you are a member of** (not just groups you admin).
 
@@ -129,48 +131,54 @@ ticked groups in one paced run** instead of one-by-one: tick groups →
 compose → Queue tab → **Send to auto-poster**. The helper
 (`auto-poster/`, see its README for setup, config, and folder mode for
 large phone videos) opens each group in its own logged-into-Chrome window,
-fills the post/link, attaches the same media, posts, waits a random
-45–90s (configurable), and records each outcome back into the queue
-(Posted / Pending approval / failed with reason). It ships in **test mode**
-(`dryRun: true` in `auto-poster/config.json`): sends fill composers and
-screenshot them but post nothing until you flip that off after checking
-dry-runs. Oversize (>25 MB) media blocks the button with folder-mode
+fills the post/link, attaches the same media, posts, and begins the next
+group every 30s (`intervalSec`, configurable), recording each outcome back
+into the queue (Posted / Pending approval / failed with reason). One click
+posts to **every** ticked group (no batch cap or cooldown by default).
+This Mac's `auto-poster/config.json` is **live** (`dryRun: false`): set
+`dryRun: true` there for test mode, where sends fill composers and
+screenshot them but post nothing. Oversize (>25 MB) media blocks the button with folder-mode
 guidance — text is never sent alone by accident. If the helper is not
 running (or you're on iPhone/Safari), the button shows guidance and the
 manual flow below is unchanged; **Export round file** + the helper's CLI
 mode is the path for sending from a phone-composed round on the Mac.
 
 Honest limits: automation breaks Meta's rules and can get the account
-checkpointed/restricted (small batches, slow pace, groups you manage
-first); groups with post approval hold submissions as pending; Facebook
+checkpointed/restricted (the 30s pace across every ticked group raises
+that risk; the run stops on any security check, and groups you manage
+first are safest); groups with post approval hold submissions as pending; Facebook
 page changes can break the helper's composer steps until locators are
 updated. Full details: [`auto-poster/README.md`](auto-poster/README.md).
 
-### Scheduled posts (save now, publish later — from this tab)
+### Scheduled posts (save now, publish later — fires even if the tab closes)
 
 In the Queue tab under **Scheduled posts**: tick groups → compose
 post/link (+ media) → pick **Publish at** → **Save schedule**. Save as
-many as you like; each snapshots the current post, groups, and media
-references. At the chosen time the schedule fires **by itself** through
-the same helper send path above (same pacing, batch cap, cooldown, and
-dry-run test mode), sends chunk-by-chunk until every snapshotted group
-is done, and marks the queue results as usual. Rows offer **Post now**,
-**Edit time**, and **Cancel/Delete**; failed schedules (e.g. a media
-file deleted since saving) show the reason and can be retried with
-**Post now** once fixed.
+many as you like; each snapshots the current post, groups, and media.
+At save time the app registers the schedule **and its media bytes** with
+the desktop helper, which persists them on disk
+(`auto-poster/results/schedules.json`) and fires **by itself** at the
+chosen time (same 30s pacing and live/test mode; with a batch cap
+configured it sends chunk-by-chunk, by default every snapshotted group
+in one run). The tab syncs the row's status/results back next time it
+is open. If the helper is unreachable at save time the schedule falls
+back to tab-owned with a loud warning (see limits). Rows offer **Post now**,
+**Edit time**, and **Cancel/Delete** (all also update the helper copy);
+failed schedules show the reason and can be retried with **Post now**
+once fixed. "Start new round" also deregisters every helper schedule.
 
 Honest limits of scheduling:
 
-- **Keep this tab open** (one tab only) with the helper running. The
-  schedule lives in this browser and fires from this tab.
-- If the tab was closed — or the Mac asleep — through the publish time,
-  the post does **not** fire late on its own: the row becomes
-  **Overdue** for you to Post now or retime. Delays while the tab stays
-  open (helper cooling down, a manual run in progress) still fire
-  automatically when free. Browsers can also throttle timers in
-  background tabs; if that happens around the due time the row may show
-  Overdue instead (the safe direction — nothing ever posts silently late;
-  Post now sends it).
+- **Helper-owned schedules need this Mac awake/on** at the due time (the
+  helper is a launchd service — `./auto-poster/install-service.sh` —
+  auto-starting at login). If the Mac was off/asleep more than 6 hours
+  past the due time, the schedule **fails loudly** ("missed") instead of
+  posting hours/days late on wake; within 6 hours it fires when the Mac
+  wakes. Nothing ever posts silently many-hours late.
+- **Tab-owned fallback** (only when the helper was down at save time,
+  and the app says so): the schedule lives in this browser, fires only
+  while this tab stays open, and if the tab was closed through the due
+  time the row becomes **Overdue** for you to Post now or retime.
 - “Start new round” also removes all saved schedules (it says how many
   in the confirmation), so a stale snapshot can never re-post later.
 - The helper's `dryRun` setting governs scheduled firings too: with
@@ -341,15 +349,18 @@ automated here):
 - [ ] Mixed media via folder mode: one HEIC photo and one >25 MB phone
       video; confirm conversion/upload, and that the app button blocks
       oversize with folder guidance instead of sending text alone.
-- [ ] Batch cap + cooldown: a capped run sends the first chunk only,
-      an immediate live resend is blocked by the cooldown, then the
-      next chunk sends after it expires.
+- [ ] Batch cap + cooldown (optional config): with `maxGroupsPerRun`
+      small and `cooldownSec` set, a capped run sends the first chunk
+      only, an immediate live resend is blocked by the cooldown, then
+      the next chunk sends after it expires. Defaults (no cap, no
+      cooldown): one run posts to every ticked group, 30s apart.
 - [ ] Recovery drill: close the app tab / restart the helper mid-run,
       reopen — marks reconcile with no duplicate posts; cancel drill
       stops after the current group.
 - [ ] Scheduled dry-run: save a schedule ~2 minutes out for 2 groups
-      (helper in test mode), leave the tab open — it fires untouched,
-      screenshots show the filled composer, nothing posts, row shows Done.
+      (helper in test mode) — it fires untouched even with the tab
+      closed, screenshots show the filled composer, nothing posts,
+      row shows Done when the tab next syncs.
 - [ ] Scheduled live on 2 groups you manage: post appears (or sits in
       pending approval) at the chosen time without touching anything.
 - [ ] Overdue drill: save a schedule, close the tab past its time,

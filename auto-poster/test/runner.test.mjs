@@ -4,28 +4,29 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createResultStore } from '../src/store.js';
-import { runRound, randomDelaySec } from '../src/runner.js';
+import { runRound, groupIntervalDelayMs } from '../src/runner.js';
 import { loadConfig } from '../src/config.js';
 
 const GROUP = (fbId) => ({ uid: 'u' + fbId, fbId, name: 'G' + fbId, url: 'https://www.facebook.com/groups/' + fbId + '/' });
 const ROUND = (ids) => ({ version: 1, text: 'Hi', link: '', composed: 'Hi', groups: ids.map(GROUP), media: [] });
 
-function setup(t, scripted) {
+function setup(t, scripted, workMs = 0) {
   const dir = mkdtempSync(join(tmpdir(), 'fgp-runner-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = createResultStore(dir);
   const visited = [];
   const delays = [];
   const events = [];
+  const clock = { now: 0 };
   const origMark = store.markStarted.bind(store);
   store.markStarted = (runId, fbId) => { events.push('start:' + fbId); return origMark(runId, fbId); };
   const origAppend = store.appendResult.bind(store);
   store.appendResult = (runId, r) => { events.push('result:' + r.fbId + ':' + r.outcome); return origAppend(runId, r); };
-  const config = loadConfig({ delayMinSec: 45, delayMaxSec: 90, maxGroupsPerRun: 5, cooldownSec: 0 });
+  const config = loadConfig({ intervalSec: 30, maxGroupsPerRun: 5, cooldownSec: 0 });
   const deps = {
     store,
-    sleep: async (ms) => { delays.push(ms); },
-    random: () => 0.5,
+    sleep: async (ms) => { delays.push(ms); clock.now += ms; },
+    nowMs: () => clock.now,
     nowIso: () => '2026-12-29T00:00:00.000Z',
     signal: { cancelled: false },
     onProgress: () => {},
@@ -33,18 +34,20 @@ function setup(t, scripted) {
       async postToGroup(group) {
         visited.push(group.fbId);
         events.push('visit:' + group.fbId);
+        clock.now += workMs;
         return scripted[group.fbId] || { outcome: 'posted' };
       },
       async close() {},
     }),
   };
-  return { store, visited, delays, events, config, deps };
+  return { store, visited, delays, events, clock, config, deps };
 }
 
-test('randomDelaySec midpoint and bounds', () => {
-  assert.equal(randomDelaySec({ delayMinSec: 45, delayMaxSec: 90 }, () => 0.5), 67.5);
-  assert.equal(randomDelaySec({ delayMinSec: 45, delayMaxSec: 90 }, () => 0), 45);
-  assert.equal(randomDelaySec({ delayMinSec: 45, delayMaxSec: 90 }, () => 1), 90);
+test('groupIntervalDelayMs tops elapsed work up to the 30s interval', () => {
+  assert.equal(groupIntervalDelayMs({ intervalSec: 30 }, 0), 30000);
+  assert.equal(groupIntervalDelayMs({ intervalSec: 30 }, 12000), 18000);
+  assert.equal(groupIntervalDelayMs({ intervalSec: 30 }, 30000), 0);
+  assert.equal(groupIntervalDelayMs({ intervalSec: 30 }, 45000), 0);
 });
 
 test('cap: visits first N, skipped-cap rows for the rest', async (t) => {
@@ -57,10 +60,21 @@ test('cap: visits first N, skipped-cap rows for the rest', async (t) => {
   assert.deepEqual(out.results[2], { fbId: '333', outcome: 'skipped-cap', at: '2026-12-29T00:00:00.000Z' });
 });
 
-test('delay applied between visits only', async (t) => {
-  const { delays, config, deps } = setup(t, {});
+test('pacing: group posts start every 30s (work time counts toward the interval)', async (t) => {
+  const { visited, delays, config, deps } = setup(t, {}, 10000);
   await runRound(ROUND(['111', '222', '333']), config, deps);
-  assert.deepEqual(delays, [67500, 67500]);
+  assert.deepEqual(visited, ['111', '222', '333']);
+  assert.deepEqual(delays, [20000, 20000]);
+});
+
+test('defaults: one run visits every group (no cap)', async (t) => {
+  const { visited, deps } = setup(t, {});
+  const cfg = loadConfig({}, { configPath: join(tmpdir(), 'fgp-no-such-config.json') });
+  const ids = Array.from({ length: 45 }, (_, i) => String(1000 + i));
+  const out = await runRound(ROUND(ids), cfg, deps);
+  assert.equal(visited.length, 45);
+  assert.equal(out.results.some((r) => r.outcome === 'skipped-cap'), false);
+  assert.equal(out.results.filter((r) => r.outcome === 'posted').length, 45);
 });
 
 test('checkpoint aborts: later groups unvisited and get no rows', async (t) => {
@@ -114,8 +128,9 @@ test('loadConfig reads config.json when present (below explicit overrides)', asy
   const c = loadConfig({}, { configPath: p });
   assert.equal(c.dryRun, false);
   assert.equal(c.maxGroupsPerRun, 9);
+  assert.equal(c.intervalSec, 10); // legacy delayMinSec maps onto the interval
   assert.equal(c.delayMinSec, 10);
-  assert.equal(c.delayMaxSec, 90); // untouched default survives
+  assert.equal(c.delayMaxSec, 10);
   const overridden = loadConfig({ maxGroupsPerRun: 3 }, { configPath: p });
   assert.equal(overridden.maxGroupsPerRun, 3);
   const isolatedDir = mkdtempSync(join(tmpdir(), 'fgp-config-iso-'));
@@ -126,12 +141,14 @@ test('loadConfig reads config.json when present (below explicit overrides)', asy
 test('loadConfig defaults and validation', () => {
   const c = loadConfig({}, { configPath: join(tmpdir(), 'fgp-no-such-config.json') });
   assert.equal(c.port, 17654);
-  assert.equal(c.delayMinSec, 45);
-  assert.equal(c.delayMaxSec, 90);
-  assert.equal(c.maxGroupsPerRun, 5);
-  assert.equal(c.cooldownSec, 60);
+  assert.equal(c.intervalSec, 30);
+  assert.equal(c.delayMinSec, 30);
+  assert.equal(c.delayMaxSec, 30);
+  assert.equal(c.maxGroupsPerRun, 100000);
+  assert.equal(c.cooldownSec, 0);
   assert.equal(c.dryRun, true);
   assert.equal(c.mediaMaxBytes, 26214400);
+  assert.throws(() => loadConfig({ intervalSec: -1 }), /intervalSec/);
   assert.throws(() => loadConfig({ delayMinSec: 90, delayMaxSec: 45 }), /delayMinSec/);
   assert.throws(() => loadConfig({ maxGroupsPerRun: 0 }), /maxGroupsPerRun/);
   assert.throws(() => loadConfig({ port: 0 }), /port/);

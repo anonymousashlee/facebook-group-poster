@@ -37,7 +37,7 @@ async function waitDone() {
 before(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'fgp-bridge-'));
   store = createResultStore(join(tmp, 'results'));
-  config = loadConfig({ delayMinSec: 0, delayMaxSec: 0, cooldownSec: 60, resultsDir: join(tmp, 'results'), profileDir: join(tmp, 'profile') });
+  config = loadConfig({ intervalSec: 0, delayMinSec: 0, delayMaxSec: 0, cooldownSec: 60, dryRun: true, resultsDir: join(tmp, 'results'), profileDir: join(tmp, 'profile') });
   bridge = createBridge({
     config,
     store,
@@ -69,6 +69,7 @@ test('health shape with cooldown 0 initially', async () => {
   assert.equal(r.status, 200);
   const h = await r.json();
   assert.equal(h.ok, true);
+  assert.equal(h.config.intervalSec, 0);
   assert.equal(h.config.cooldownSec, 60);
   assert.equal(h.config.dryRun, true);
   // No live run has happened in this process yet (dry-run default), so 0.
@@ -257,6 +258,69 @@ test('concurrent POST during delayed prepareRound -> second is 409; prepare fail
     await bridge2.close();
     rmSync(dir2, { recursive: true, force: true });
   }
+});
+
+test('helper schedule fires at due time with no app tab involved', async () => {
+  const r = await fetch(base + '/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'sch-test-1', scheduledAt: new Date(Date.now() - 1000).toISOString(), round: ROUND(['111', '222']) }),
+  });
+  assert.equal(r.status, 200);
+  let rec = null;
+  for (let i = 0; i < 50; i++) {
+    const b = await (await fetch(base + '/schedules')).json();
+    rec = b.schedules.find((s) => s.id === 'sch-test-1');
+    if (rec && rec.status === 'done') break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.equal(rec && rec.status, 'done');
+  assert.deepEqual(visited, ['111', '222']);
+  const results = await (await fetch(base + '/results')).json();
+  assert.deepEqual(results.results.map((x) => x.fbId), ['111', '222']);
+});
+
+test('helper schedule delete cancels before due', async () => {
+  const r = await fetch(base + '/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'sch-test-2', scheduledAt: new Date(Date.now() + 400).toISOString(), round: ROUND(['333']) }),
+  });
+  assert.equal(r.status, 200);
+  const del = await fetch(base + '/schedule/sch-test-2', { method: 'DELETE' });
+  assert.equal(del.status, 200);
+  await new Promise((res) => setTimeout(res, 1300));
+  assert.equal(visited.includes('333'), false);
+  const b = await (await fetch(base + '/schedules')).json();
+  assert.equal(b.schedules.find((s) => s.id === 'sch-test-2').status, 'cancelled');
+});
+
+test('helper schedule missed by >6h fails loudly instead of firing late', async () => {
+  const r = await fetch(base + '/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'sch-test-4', scheduledAt: new Date(Date.now() - 7 * 3600 * 1000).toISOString(), round: ROUND(['444']) }),
+  });
+  assert.equal(r.status, 200);
+  let rec = null;
+  for (let i = 0; i < 50; i++) {
+    const b = await (await fetch(base + '/schedules')).json();
+    rec = b.schedules.find((s) => s.id === 'sch-test-4');
+    if (rec && rec.status === 'failed') break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.equal(rec && rec.status, 'failed');
+  assert.match(rec.failReason || '', /missed/);
+  assert.equal(visited.includes('444'), false);
+});
+
+test('helper schedule rejects an invalid round', async () => {
+  const r = await fetch(base + '/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'sch-test-3', scheduledAt: new Date(Date.now() + 60000).toISOString(), round: ROUND([]) }),
+  });
+  assert.equal(r.status, 422);
 });
 
 test('interrupted group appears in GET /results as uncertain/interrupted', async () => {

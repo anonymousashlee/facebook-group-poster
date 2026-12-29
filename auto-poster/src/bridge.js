@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { loadConfig } from './config.js';
 import { startKeepAwake } from './keepawake.js';
 import { runRound } from './runner.js';
@@ -76,6 +78,140 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
       try { store.setLastLiveEndAt(lastLiveEndAt); } catch { /* best effort */ }
     }
     void cfg;
+  }
+
+  // --- Helper-owned persisted schedules ---
+  // The app registers a schedule (with its media bytes) here at save time;
+  // this tick fires it at the due time whether or not any browser tab is
+  // open. Records survive helper restarts (results/schedules.json).
+  const schedulesPath = join(config.resultsDir, 'schedules.json');
+  const scheduleMediaDir = join(config.resultsDir, 'schedule-media');
+  function loadScheduleRecords() {
+    try {
+      const parsed = JSON.parse(readFileSync(schedulesPath, 'utf8'));
+      if (!parsed || !Array.isArray(parsed.schedules)) return [];
+      return parsed.schedules.filter((r) => r && typeof r.id === 'string' && r.round && Array.isArray(r.round.groups));
+    } catch {
+      return [];
+    }
+  }
+  let scheduleRecords = loadScheduleRecords();
+  function saveScheduleRecords() {
+    try {
+      mkdirSync(config.resultsDir, { recursive: true });
+      const tmp = schedulesPath + '.tmp';
+      writeFileSync(tmp, JSON.stringify({ schedules: scheduleRecords }, null, 2));
+      renameSync(tmp, schedulesPath);
+    } catch { /* best effort: app-owned fallback still covers tab-open firing */ }
+  }
+  function cleanupScheduleMedia(rec) {
+    try { rmSync(join(scheduleMediaDir, rec.id), { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+  function publicSchedule(rec) {
+    const { mediaFiles, ...rest } = rec;
+    void mediaFiles;
+    return rest;
+  }
+  let schedulerTimer = null;
+  let schedulerFiring = false;
+
+  async function fireDueSchedule(rec) {
+    const runId = 'run-' + randomUUID();
+    const signal = { cancelled: false };
+    const reserved = { runId, signal, promise: null };
+    active = reserved;
+    rec.status = 'firing';
+    rec.failReason = null;
+    saveScheduleRecords();
+    const doneIds = new Set(Array.isArray(rec.completedFbIds) ? rec.completedFbIds : []);
+    const groups = rec.round.groups.filter((g) => !doneIds.has(g.fbId));
+    const media = [];
+    let mediaMissing = false;
+    (rec.round.media || []).forEach((m, i) => {
+      const p = (rec.mediaFiles || [])[i];
+      try {
+        media.push({ ...m, base64: readFileSync(p).toString('base64') });
+      } catch {
+        mediaMissing = true;
+      }
+    });
+    if (mediaMissing) {
+      if (active === reserved) active = null;
+      rec.status = 'failed';
+      rec.failReason = 'media: saved file missing on this Mac';
+      rec.finishedAt = new Date().toISOString();
+      saveScheduleRecords();
+      cleanupScheduleMedia(rec);
+      return;
+    }
+    const round = {
+      version: 1, text: rec.round.text || '', link: rec.round.link || '',
+      composed: rec.round.composed || '', groups, media,
+    };
+    try {
+      await startRunReserved(round, reserved);
+    } catch (e) {
+      if (active === reserved) active = null;
+      rec.status = 'failed';
+      rec.failReason = String((e && (e.code || e.message)) || e);
+      rec.finishedAt = new Date().toISOString();
+      saveScheduleRecords();
+      cleanupScheduleMedia(rec);
+      return;
+    }
+    const out = await reserved.promise;
+    const results = (out && out.results) || [];
+    const completed = new Set(doneIds);
+    const failedRows = [];
+    for (const row of results) {
+      if (row.outcome === 'posted' || row.outcome === 'pending' || row.outcome === 'dry-run') completed.add(row.fbId);
+      else if (row.outcome === 'failed') failedRows.push(row);
+    }
+    rec.completedFbIds = [...completed];
+    const skippedCap = results.some((r) => r.outcome === 'skipped-cap');
+    const failedIds = new Set(failedRows.map((f) => f.fbId));
+    const remaining = rec.round.groups.filter((g) => !completed.has(g.fbId) && !failedIds.has(g.fbId));
+    if (out && out.state === 'done' && skippedCap && remaining.length > 0) {
+      rec.status = 'pending';
+      const waitMs = config.dryRun ? 0 : (config.cooldownSec || 0) * 1000;
+      rec.nextAt = new Date(Date.now() + waitMs).toISOString();
+    } else if (out && out.state === 'done' && remaining.length === 0) {
+      rec.status = failedRows.length ? 'failed' : 'done';
+      rec.finishedAt = new Date().toISOString();
+      if (failedRows.length) rec.failReason = failedRows.map((f) => f.fbId + ' (' + (f.reason || 'failed') + ')').join(', ');
+    } else {
+      rec.status = 'failed';
+      rec.finishedAt = new Date().toISOString();
+      rec.failReason = (out && (out.message || out.state)) || 'error';
+    }
+    if (rec.status === 'done' || rec.status === 'failed') cleanupScheduleMedia(rec);
+    saveScheduleRecords();
+  }
+
+  const MISSED_GRACE_MS = 6 * 3600 * 1000;
+  function scheduleTick() {
+    if (active || schedulerFiring) return;
+    const now = Date.now();
+    // A schedule the Mac/helper slept through by >6h fails loudly instead
+    // of posting hours/days late on wake.
+    let expiredAny = false;
+    for (const rec of scheduleRecords) {
+      if (rec.status !== 'pending') continue;
+      const dueMs = Date.parse(rec.nextAt || rec.scheduledAt);
+      if (!isNaN(dueMs) && dueMs <= now && now - dueMs > MISSED_GRACE_MS) {
+        rec.status = 'failed';
+        rec.failReason = 'missed: helper/Mac was off at the scheduled time';
+        rec.finishedAt = new Date(now).toISOString();
+        cleanupScheduleMedia(rec);
+        expiredAny = true;
+      }
+    }
+    if (expiredAny) saveScheduleRecords();
+    const rec = scheduleRecords.find((s) => s.status === 'pending' && Date.parse(s.nextAt || s.scheduledAt) <= now);
+    if (!rec) return;
+    if (!config.dryRun && cooldownRemainingSec() > 0) return;
+    schedulerFiring = true;
+    fireDueSchedule(rec).catch(() => {}).finally(() => { schedulerFiring = false; });
   }
 
   function defaultSessionFactory() {
@@ -168,7 +304,7 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
     if (allowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.setHeader('Vary', 'Origin');
     }
@@ -178,9 +314,10 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
       // Mutations from a disallowed browser origin are refused outright
       // (simple cross-origin POSTs have no preflight to rely on).
       // No-Origin local clients (curl, tests) keep working.
-      const isMutation = req.method === 'POST' && (url.pathname === '/round' || url.pathname === '/cancel');
+      const isMutation = (req.method === 'POST' && (url.pathname === '/round' || url.pathname === '/cancel' || url.pathname === '/schedule'))
+        || (req.method === 'DELETE' && url.pathname.startsWith('/schedule/'));
       if (isMutation && origin && !allowed) { sendJson(res, 403, { error: 'origin-not-allowed' }); return; }
-      if (isMutation) {
+      if (isMutation && req.method === 'POST') {
         const ct = String(req.headers['content-type'] || '').toLowerCase();
         if (!ct.includes('application/json')) { sendJson(res, 415, { error: 'content-type-not-json' }); return; }
       }
@@ -189,7 +326,9 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
           ok: true,
           version: 1,
           config: {
-            delayMinSec: config.delayMinSec, delayMaxSec: config.delayMaxSec,
+            intervalSec: config.intervalSec ?? config.delayMinSec ?? 30,
+            delayMinSec: config.intervalSec ?? config.delayMinSec ?? 30,
+            delayMaxSec: config.intervalSec ?? config.delayMinSec ?? 30,
             maxGroupsPerRun: config.maxGroupsPerRun, cooldownSec: config.cooldownSec,
             dryRun: config.dryRun,
           },
@@ -206,6 +345,87 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
         if (!active) store.reconcileInterrupted();
         const last = store.loadLastRun();
         sendJson(res, 200, { runId: last ? last.runId : null, results: last ? last.results : [] });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/schedules') {
+        sendJson(res, 200, { schedules: scheduleRecords.map(publicSchedule) });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/schedule') {
+        let text;
+        try {
+          text = await readBody(req);
+        } catch (e) {
+          if (e.code === 'body-too-large') { sendJson(res, 413, { error: 'body-too-large' }); return; }
+          throw e;
+        }
+        let body;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          sendJson(res, 422, { error: 'validation', reasons: ['invalid-json'] });
+          return;
+        }
+        const reasons = [];
+        const id = body && typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id || id.length > 128) reasons.push('id');
+        const scheduledAt = body && typeof body.scheduledAt === 'string' ? body.scheduledAt : '';
+        if (!scheduledAt || isNaN(Date.parse(scheduledAt))) reasons.push('scheduledAt');
+        const round = body && body.round;
+        reasons.push(...validateRound(round, config));
+        if (reasons.length) { sendJson(res, 422, { error: 'validation', reasons }); return; }
+        const existing = scheduleRecords.find((s) => s.id === id);
+        if (existing && existing.status === 'firing') { sendJson(res, 409, { error: 'schedule-firing' }); return; }
+        const mediaDir = join(scheduleMediaDir, id);
+        mkdirSync(mediaDir, { recursive: true });
+        const mediaFiles = [];
+        const mediaMeta = [];
+        (Array.isArray(round.media) ? round.media : []).forEach((m, i) => {
+          mediaMeta.push({ uid: m.uid, name: m.name, kind: m.kind, mime: m.mime, size: m.size });
+          if (m.base64) {
+            const safe = String(m.name || ('file' + i)).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || ('file' + i);
+            const p = join(mediaDir, i + '-' + safe);
+            writeFileSync(p, Buffer.from(m.base64, 'base64'));
+            mediaFiles.push(p);
+          }
+        });
+        const rec = {
+          id,
+          scheduledAt: new Date(scheduledAt).toISOString(),
+          nextAt: new Date(scheduledAt).toISOString(),
+          status: 'pending',
+          failReason: null,
+          finishedAt: null,
+          completedFbIds: existing && Array.isArray(existing.completedFbIds) ? existing.completedFbIds : [],
+          round: {
+            text: typeof round.text === 'string' ? round.text : '',
+            link: typeof round.link === 'string' ? round.link : '',
+            composed: typeof round.composed === 'string' && round.composed.trim()
+              ? round.composed
+              : [round.text, round.link].filter((x) => typeof x === 'string' && x.trim()).join('\n'),
+            groups: round.groups.map((g) => ({
+              uid: g.uid, fbId: g.fbId, name: g.name,
+              url: typeof g.url === 'string' && g.url ? g.url : `https://www.facebook.com/groups/${g.fbId}/`,
+            })),
+            media: mediaMeta,
+          },
+          mediaFiles,
+        };
+        scheduleRecords = scheduleRecords.filter((s) => s.id !== id).concat([rec]);
+        saveScheduleRecords();
+        sendJson(res, 200, { ok: true, id, status: rec.status });
+        return;
+      }
+      if (req.method === 'DELETE' && url.pathname.startsWith('/schedule/')) {
+        const id = decodeURIComponent(url.pathname.slice('/schedule/'.length));
+        const rec = scheduleRecords.find((s) => s.id === id);
+        if (!rec) { sendJson(res, 404, { error: 'not-found' }); return; }
+        if (rec.status === 'firing') { sendJson(res, 409, { error: 'schedule-firing' }); return; }
+        rec.status = 'cancelled';
+        rec.finishedAt = new Date().toISOString();
+        saveScheduleRecords();
+        cleanupScheduleMedia(rec);
+        sendJson(res, 200, { ok: true, id, status: rec.status });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/cancel') {
@@ -279,9 +499,12 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
         server.once('error', rejectListen);
         server.listen(port, '127.0.0.1', resolveListen);
       });
+      schedulerTimer = setInterval(scheduleTick, 1000);
+      if (typeof schedulerTimer.unref === 'function') schedulerTimer.unref();
       return { port: server.address().port };
     },
     async close() {
+      if (schedulerTimer) { clearInterval(schedulerTimer); schedulerTimer = null; }
       if (active) {
         active.signal.cancelled = true;
         if (active.promise) {

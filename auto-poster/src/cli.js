@@ -19,6 +19,7 @@ export function parseCliArgs(argv = []) {
       'max-groups': { type: 'string' },
       'delay-min': { type: 'string' },
       'delay-max': { type: 'string' },
+      interval: { type: 'string' },
       port: { type: 'string' },
       help: { type: 'boolean' },
     },
@@ -35,6 +36,7 @@ export function parseCliArgs(argv = []) {
     maxGroups: num(values['max-groups']),
     delayMinSec: num(values['delay-min']),
     delayMaxSec: num(values['delay-max']),
+    intervalSec: num(values.interval) ?? num(values['delay-min']),
     port: num(values.port),
   };
 }
@@ -44,6 +46,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const round = JSON.parse(readFileSync(args.roundPath, 'utf8'));
   const overrides = { dryRun: args.dryRun };
   if (args.maxGroups !== undefined) overrides.maxGroupsPerRun = args.maxGroups;
+  if (args.intervalSec !== undefined) overrides.intervalSec = args.intervalSec;
   if (args.delayMinSec !== undefined) overrides.delayMinSec = args.delayMinSec;
   if (args.delayMaxSec !== undefined) overrides.delayMaxSec = args.delayMaxSec;
   const config = loadConfig(overrides);
