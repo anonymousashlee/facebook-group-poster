@@ -347,6 +347,13 @@ test('scheduleRemainingGroups excludes recorded groups (posted/pending), keeps u
   assert.deepEqual(U.scheduleRemainingGroups(sch, null).map(g => g.fbId), ['111', '222']);
 });
 
+test('completedFbIds (dry-run progress) survives normalize and excludes from remaining', () => {
+  const sch = U.normalizeSchedules([SCHED({ completedFbIds: ['111', 42, null] })])[0];
+  assert.deepEqual(sch.completedFbIds, ['111']);
+  assert.deepEqual(U.scheduleRemainingGroups(sch, {}).map(g => g.fbId), ['222']);
+  assert.deepEqual(U.normalizeSchedules([SCHED()])[0].completedFbIds, []);
+});
+
 test('applyHeartbeatRule: open-at-due stays scheduled, closed-through-due becomes overdue', () => {
   const due = Date.parse('2026-12-29T10:00:00.000Z');
   const past = [SCHED()];

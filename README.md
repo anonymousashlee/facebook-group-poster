@@ -164,7 +164,10 @@ Honest limits of scheduling:
   the post does **not** fire late on its own: the row becomes
   **Overdue** for you to Post now or retime. Delays while the tab stays
   open (helper cooling down, a manual run in progress) still fire
-  automatically when free.
+  automatically when free. Browsers can also throttle timers in
+  background tabs; if that happens around the due time the row may show
+  Overdue instead (the safe direction — nothing ever posts silently late;
+  Post now sends it).
 - “Start new round” also removes all saved schedules (it says how many
   in the confirmation), so a stale snapshot can never re-post later.
 - The helper's `dryRun` setting governs scheduled firings too: with

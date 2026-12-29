@@ -396,6 +396,9 @@
         failReason: typeof r.failReason === 'string' && r.failReason ? r.failReason : null,
         finishedAt: validDateString(r.finishedAt),
         nextChunkAt: validDateString(r.nextChunkAt),
+        completedFbIds: Array.isArray(r.completedFbIds)
+          ? r.completedFbIds.filter(function (v) { return typeof v === 'string' && v; })
+          : [],
         round: {
           text: typeof r.round.text === 'string' ? r.round.text : '',
           link: typeof r.round.link === 'string' ? r.round.link : '',
@@ -411,9 +414,11 @@
   function scheduleRemainingGroups(schedule, records) {
     if (!isPlainObject(schedule) || !isPlainObject(schedule.round) || !Array.isArray(schedule.round.groups)) return [];
     var recs = isPlainObject(records) ? records : {};
+    var doneFb = {};
+    (Array.isArray(schedule.completedFbIds) ? schedule.completedFbIds : []).forEach(function (f) { doneFb[f] = true; });
     var out = [];
     schedule.round.groups.forEach(function (g) {
-      if (!isPlainObject(g) || typeof g.uid !== 'string' || !g.uid || recs[g.uid]) return;
+      if (!isPlainObject(g) || typeof g.uid !== 'string' || !g.uid || recs[g.uid] || doneFb[g.fbId]) return;
       out.push({ uid: g.uid, fbId: g.fbId, name: g.name, url: typeof g.url === 'string' && g.url ? g.url : buildGroupUrl(g.fbId) });
     });
     return out;

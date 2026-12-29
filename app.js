@@ -106,7 +106,9 @@
     if (name === 'groups' && typeof renderGroups === 'function') renderGroups();
     if (name === 'queue' && typeof renderQueue === 'function') renderQueue();
     if (name === 'queue' && typeof checkSchedules === 'function') checkSchedules();
-    if (name !== 'queue' && typeof stopAutoPoll === 'function') stopAutoPoll();
+    // Don't stop polling while a schedule owns the run: chunk settle and
+    // continuation must proceed even when the user is on another tab.
+    if (name !== 'queue' && !autoActiveScheduleId && typeof stopAutoPoll === 'function') stopAutoPoll();
   }
   document.querySelectorAll('.tab-btn').forEach(function (btn) {
     btn.addEventListener('click', function () { switchTab(btn.getAttribute('data-tab')); });
@@ -1553,6 +1555,7 @@
   var autoResultsSynced = false;
   var autoRunActive = false;
   var autoActiveScheduleId = null;
+  var autoEngineBusy = false;
   var autoDryRun = true;
   var autoPollTimer = null;
   var autoLastHealthAt = 0;
@@ -1654,6 +1657,7 @@
       // Adopt a run the helper says is active (e.g. tab reopened mid-run):
       // sync the local flag so Cancel shows and polling resumes.
       if (h.runActive) autoRunActive = true;
+      else if (autoRunActive && !autoPollTimer && !autoEngineBusy) autoRunActive = false;
       updateAutoButtons();
       renderAutoStatus();
       if (autoRunActive && !autoPollTimer) startAutoPoll();
@@ -1698,6 +1702,11 @@
   }
 
   function doSendAutoRound() {
+    if (autoEngineBusy) {
+      setAutoStatus('Auto-poster: a scheduled post is sending — wait for it to finish.');
+      showToast('A scheduled post is sending right now.');
+      return Promise.resolve(false);
+    }
     var round = U.buildAutoRound(state);
     if (!round) {
       autoNoRoundGuidance();
@@ -1715,6 +1724,7 @@
 
   function postAutoRound(round, opts) {
     var scheduleId = (opts && opts.scheduleId) || null;
+    autoEngineBusy = true;
     if (btnAutoSendEl) btnAutoSendEl.disabled = true;
     setAutoStatus('Auto-poster: sending round…');
     var mediaPayload = [];
@@ -1744,6 +1754,7 @@
       updateAutoButtons();
       if (r.status === 409) {
         return r.json().catch(function () { return {}; }).then(function (body) {
+          autoEngineBusy = false;
           if (body && body.error === 'cooldown') setAutoStatus('Auto-poster cooling down — next live run in ' + (body.retryAfterSec || '') + 's.');
           else setAutoStatus('Auto-poster: a run is already in progress.');
           refreshAutoBridge(true);
@@ -1758,12 +1769,15 @@
           } else {
             setAutoStatus('Auto-poster rejected the round: ' + (reasons.join(', ') || 'invalid round'));
           }
+          autoEngineBusy = false;
           return false;
         });
       }
+      autoEngineBusy = false;
       setAutoStatus('Auto-poster could not start the run (HTTP ' + r.status + ').');
       return false;
     }).catch(function (e) {
+      autoEngineBusy = false;
       updateAutoButtons();
       setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
       return false;
@@ -1814,6 +1828,7 @@
         showToast(heading + counts);
         var schId = autoActiveScheduleId;
         autoActiveScheduleId = null;
+        autoEngineBusy = false;
         if (schId && typeof settleScheduleRun === 'function') settleScheduleRun(schId, st, results);
         var refreshed = refreshAutoBridge(true);
         if (schId && typeof checkSchedules === 'function') checkSchedules();
@@ -1991,6 +2006,7 @@
       failReason: null,
       finishedAt: null,
       nextChunkAt: null,
+      completedFbIds: [],
       round: { text: round.text, link: round.link, composed: round.composed, groups: round.groups, media: round.media }
     };
     state.schedules = (state.schedules || []).concat([sch]);
@@ -2028,6 +2044,7 @@
       var editInput = row.querySelector('.sch-edit-input');
       var iso = fromLocalInputValue(editInput ? editInput.value : '');
       if (!iso) { showToast('Pick a valid publish time.'); return; }
+      if (Date.parse(iso) <= Date.now() - 60000) { showToast('Pick a future publish time.'); return; }
       sch.scheduledAt = iso;
       sch.status = 'scheduled';
       sch.failReason = null;
@@ -2064,6 +2081,15 @@
   function settleScheduleRun(schId, st, results) {
     var sch = findSchedule(schId);
     if (!sch) return;
+    // Dry-run outcomes create no queue records; track their fbIds on the
+    // schedule itself so chunk continuation and the done check see progress.
+    var dryRows = (results || []).filter(function (x) { return x.outcome === 'dry-run'; });
+    if (dryRows.length) {
+      var doneSet = {};
+      (sch.completedFbIds || []).forEach(function (f) { doneSet[f] = true; });
+      dryRows.forEach(function (x) { doneSet[x.fbId] = true; });
+      sch.completedFbIds = Object.keys(doneSet);
+    }
     var remaining = U.scheduleRemainingGroups(sch, state.records);
     var skippedCap = (results || []).some(function (x) { return x.outcome === 'skipped-cap'; });
     if (st.state === 'done' && remaining.length === 0) {
@@ -2090,9 +2116,11 @@
   }
 
   function fireSchedule(sch) {
-    if (autoRunActive) return Promise.resolve(false);
+    if (autoRunActive || autoEngineBusy) return Promise.resolve(false);
+    autoEngineBusy = true;
     var remaining = U.scheduleRemainingGroups(sch, state.records);
     if (!remaining.length) {
+      autoEngineBusy = false;
       sch.status = 'done';
       sch.finishedAt = new Date().toISOString();
       sch.nextChunkAt = null;
@@ -2114,6 +2142,7 @@
     });
     return chain.then(function (fail) {
       if (fail) {
+        autoEngineBusy = false;
         sch.status = 'failed';
         sch.failReason = 'media: ' + fail;
         sch.nextChunkAt = null;
@@ -2124,25 +2153,50 @@
       }
       return fetchAutoResults().then(function (synced) {
         if (!synced) {
+          autoEngineBusy = false;
           setScheduleStatus('Auto-poster not running — schedule waits for the helper (keep the helper terminal running).');
           updateAutoButtons();
           return false;
         }
-        sch.status = 'firing';
-        sch.failReason = null;
-        saveState();
-        renderSchedules();
-        var roundLike = {
-          text: sch.round.text, link: sch.round.link, composed: sch.round.composed,
-          groups: remaining, media: media
-        };
-        return postAutoRound(roundLike, { scheduleId: sch.id }).then(function (started) {
-          if (!started) {
+        // Health first (dry-run/cooldown truth), then RECOMPUTE remaining:
+        // the results fetch just applied may have recorded groups
+        // (e.g. an interrupted group's uncertain) that must not be re-sent.
+        return refreshAutoBridge(true).then(function () {
+          if (!autoHealth) {
+            autoEngineBusy = false;
             sch.status = 'scheduled';
             saveState();
             renderSchedules();
+            setScheduleStatus('Auto-poster not running — schedule waits for the helper (keep the helper terminal running).');
+            return false;
           }
-          return started;
+          var remainingNow = U.scheduleRemainingGroups(sch, state.records);
+          if (!remainingNow.length) {
+            autoEngineBusy = false;
+            sch.status = 'done';
+            sch.finishedAt = new Date().toISOString();
+            sch.nextChunkAt = null;
+            saveState();
+            renderSchedules();
+            return true;
+          }
+          sch.status = 'firing';
+          sch.failReason = null;
+          saveState();
+          renderSchedules();
+          var roundLike = {
+            text: sch.round.text, link: sch.round.link, composed: sch.round.composed,
+            groups: remainingNow, media: media
+          };
+          return postAutoRound(roundLike, { scheduleId: sch.id }).then(function (started) {
+            if (!started) {
+              autoEngineBusy = false;
+              sch.status = 'scheduled';
+              saveState();
+              renderSchedules();
+            }
+            return started;
+          });
         });
       });
     });
@@ -2157,7 +2211,7 @@
       renderSchedules();
     }
     writeHeartbeat();
-    if (autoRunActive) return;
+    if (autoRunActive || autoEngineBusy) return;
     var now = Date.now();
     var due = (state.schedules || []).filter(function (s) {
       if (s.status === 'scheduled') return Date.parse(s.scheduledAt) <= now;

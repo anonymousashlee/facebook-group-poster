@@ -734,11 +734,11 @@ try {
   });
   const G1 = { uid: 'u1', fbId: '111', name: 'Alpha', url: 'https://www.facebook.com/groups/111/' };
   const G2 = { uid: 'u2', fbId: '222', name: 'Beta', url: 'https://www.facebook.com/groups/222/' };
-  const seedAndArm = async (schedules, heartbeatMs, stubMode = 'online', stubOpts) => {
+  const seedAndArm = async (schedules, heartbeatMs, stubMode = 'online', stubOpts, presetResults) => {
     await seedAuto({ schedules });
     await evaluate(`localStorage.setItem('fgp-schedule-heartbeat', String(${heartbeatMs}))`);
     await reload();
-    await installBridgeStub(stubMode, null, stubOpts);
+    await installBridgeStub(stubMode, presetResults || null, stubOpts);
     await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   };
   const waitFor = async (expr, tries = 40) => {
@@ -774,6 +774,7 @@ try {
     { roundResultsList: [[{ fbId: '111', outcome: 'posted', at: 't1' }], [{ fbId: '222', outcome: 'posted', at: 't2' }]] });
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   const orderDone = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (window.__bridgePosts || []).length === 2 && s.schedules.every(x => x.status === 'done'); })()`, 60);
+  // (continued below)
   check('schedules: multiple due schedules fire in order, one at a time', orderDone && await evaluate(`window.__bridgePosts.map(p => p.groups.map(g => g.fbId).join(',')).join('|') === '111|222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
 
   // Helper offline at due time: stays scheduled, never fails.
@@ -786,6 +787,57 @@ try {
     [{ uid: 'mX9', name: 'gone.jpg', kind: 'image', mime: 'image/jpeg', size: 10 }])], Date.now());
   const mediaFailed = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'failed'; })()`, 25);
   check('schedules: missing media fails schedule with filename, no POST', mediaFailed && await evaluate(`(window.__bridgePosts || []).length === 0 && (JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0].failReason || '').includes('gone.jpg')`));
+
+  // Critical regression: results fetch at fire time applies an uncertain
+  // (interrupted) result — the POST must exclude that group.
+  await seedAndArm([mkSch('sch-unc', [G1, G2], new Date(Date.now() - 30000).toISOString())], Date.now(), 'online',
+    { roundResultsList: [[{ fbId: '222', outcome: 'posted', at: 't2' }]] },
+    [{ fbId: '111', outcome: 'uncertain', reason: 'interrupted', at: 't1' }]);
+  const uncDone = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'done' && s.records.u1?.status === 'pending'; })()`);
+  check('schedules: fire-time results fetch excludes uncertain group from POST', uncDone && await evaluate(`(window.__bridgePosts || []).length === 1 && window.__bridgePosts[0].groups.map(g => g.fbId).join(',') === '222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
+
+  // Dry-run outcomes settle to done (never "some groups failed"), chunks
+  // continue with only not-yet-dry-run groups.
+  await seedAndArm([mkSch('sch-dry', [G1, G2], new Date(Date.now() - 30000).toISOString())], Date.now(), 'online',
+    { roundResultsList: [[{ fbId: '111', outcome: 'dry-run', at: 't1' }, { fbId: '222', outcome: 'skipped-cap', at: 't1' }], [{ fbId: '222', outcome: 'dry-run', at: 't2' }]] });
+  const dryDone = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'done' && (window.__bridgePosts || []).length === 2; })()`);
+  check('schedules: dry-run chunk settles done and continues with remaining group only', dryDone && await evaluate(`window.__bridgePosts[1].groups.map(g => g.fbId).join(',') === '222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
+
+  // Post now during a manual run queues behind it (no parallel POST).
+  await seedAuto({ schedules: [mkSch('sch-queue', [G2], new Date(Date.now() + 5 * 60000).toISOString())] });
+  await installBridgeStub('online', null,
+    { roundResultsList: [[{ fbId: '111', outcome: 'posted', at: 't1' }, { fbId: '222', outcome: 'failed', reason: 'media', at: 't1' }], [{ fbId: '222', outcome: 'posted', at: 't2' }]] });
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1500);
+  await evaluate(`document.getElementById('btn-auto-send').click()`);
+  const manualPosted = await waitFor(`(window.__bridgePosts || []).length === 1`);
+  await evaluate(`document.querySelector('[data-sch-action="post-now"]')?.click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await sleep(800);
+  const postsDuringManual = await evaluate(`(window.__bridgePosts || []).length`);
+  const queuedDone = manualPosted && await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (window.__bridgePosts || []).length === 2 && s.schedules[0]?.status === 'done'; })()`, 60);
+  check('schedules: Post now during manual run queues, then fires remaining group', postsDuringManual === 1 && queuedDone && await evaluate(`window.__bridgePosts[1].groups.map(g => g.fbId).join(',') === '222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
+
+  // Off-Queue settle: switching tabs mid-run must not wedge scheduling.
+  await seedAndArm([mkSch('sch-offq', [G1], new Date(Date.now() - 30000).toISOString())], Date.now(), 'online',
+    { roundResultsList: [[{ fbId: '111', outcome: 'posted', at: 't1' }]] });
+  const offqPosted = await waitFor(`(window.__bridgePosts || []).length === 1`);
+  await evaluate(`document.querySelector('[data-tab="compose"]').click()`);
+  const offqDone = offqPosted && await waitFor(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0]?.status === 'done'`);
+  check('schedules: run settles while user is on another tab', offqDone);
+
+  // Edit-time rejects past datetimes.
+  const futureIso = new Date(Date.now() + 5 * 60000).toISOString();
+  await seedAuto({ schedules: [mkSch('sch-editpast', [G1], futureIso)] });
+  await installBridgeStub('online');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1200);
+  await evaluate(`document.querySelector('[data-sch-action="edit"]')?.click()`);
+  await sleep(300);
+  await evaluate(`(() => { const d = new Date(Date.now() - 600000); const p = (n) => String(n).padStart(2, '0'); const el = document.querySelector('.sch-edit-input'); if (el) el.value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); })()`);
+  await evaluate(`document.querySelector('[data-sch-action="save-edit"]')?.click()`);
+  await sleep(400);
+  check('schedules: edit-time rejects a past time', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0]?.scheduledAt === '${futureIso}' && document.getElementById('toast').textContent.includes('future')`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
