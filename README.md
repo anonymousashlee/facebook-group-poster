@@ -143,6 +143,15 @@ running (or you're on iPhone/Safari), the button shows guidance and the
 manual flow below is unchanged; **Export round file** + the helper's CLI
 mode is the path for sending from a phone-composed round on the Mac.
 
+**On this Mac, open the app from the helper itself:
+<http://127.0.0.1:17654>** — the helper serves the app same-origin as its
+API, so Post-to-all and schedules work with no CORS/Local Network Access
+block. (From the public GitHub Pages `https://` address, Chrome blocks
+calls to `127.0.0.1` outright; that tab can only use the manual flow
+until you switch to the `127.0.0.1:17654` tab. The helper auto-starts at
+login via launchd; if it is down, `./auto-poster/install-service.sh`
+reinstalls/restarts it.)
+
 Honest limits: automation breaks Meta's rules and can get the account
 checkpointed/restricted (the 30s pace across every ticked group raises
 that risk; the run stops on any security check, and groups you manage

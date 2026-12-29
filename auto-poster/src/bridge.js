@@ -1,19 +1,65 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve as pathResolve, relative as pathRelative, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { startKeepAwake } from './keepawake.js';
 import { runRound } from './runner.js';
+
+const APP_ROOT = pathResolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
 
 const ALLOWED_ORIGINS = new Set([
   'https://anonymousashlee.github.io',
   'http://localhost:8000',
   'http://127.0.0.1:8000',
+  'http://127.0.0.1:17654',
+  'http://localhost:17654',
 ]);
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_GROUPS = 200;
 const MAX_MEDIA = 10;
+
+// Serve the app itself from the helper so a local tab and a GitHub Pages tab
+// both talk to http://127.0.0.1:17654 same-origin. Chrome blocks public-HTTPS
+// pages from reaching localhost (Local Network Access), which broke
+// post-to-all and schedules when the app was only hosted on Pages.
+const STATIC_FILES = new Map(Object.entries({
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/group-utils.js': ['group-utils.js', 'text/javascript; charset=utf-8'],
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],
+  '/data-deletion.html': ['data-deletion.html', 'text/html; charset=utf-8'],
+  '/icons/icon-180.png': ['icons/icon-180.png', 'image/png'],
+  '/icons/icon-192.png': ['icons/icon-192.png', 'image/png'],
+  '/icons/icon-512.png': ['icons/icon-512.png', 'image/png'],
+  '/icons/icon-1024.png': ['icons/icon-1024.png', 'image/png'],
+}));
+
+// MIME type for a whitelisted static file path.
+function contentTypeFor(filePath) {
+  const ext = extname(filePath).toLowerCase();
+  if (ext === '.html') return 'text/html; charset=utf-8';
+  if (ext === '.js') return 'text/javascript; charset=utf-8';
+  if (ext === '.css') return 'text/css; charset=utf-8';
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webmanifest') return 'application/manifest+json; charset=utf-8';
+  return 'application/octet-stream';
+}
+
+function resolveStatic(pathname) {
+  const entry = STATIC_FILES.get(pathname);
+  if (!entry) return null;
+  const abs = pathResolve(APP_ROOT, entry[0]);
+  // Only files that actually live under APP_ROOT (blocks ../ traversal).
+  const rel = pathRelative(APP_ROOT, abs);
+  if (!rel || rel.startsWith('..') || rel === '.') return null;
+  if (!existsSync(abs)) return null;
+  return { path: abs, contentType: entry[1] };
+}
 
 function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -59,12 +105,22 @@ export function validateRound(round, config) {
   return reasons;
 }
 
+export function createBridgeState({ store } = {}) {
+  return {
+    server: null,
+    active: null, // {runId, signal, promise}
+    lastLiveEndAt: store && store.getLastLiveEndAt ? (store.getLastLiveEndAt() || 0) : 0,
+    statusState: { runId: null, state: 'idle', currentIndex: 0, currentFbId: null, total: 0, message: '' },
+  };
+}
+
 export function createBridge({ config = loadConfig(), store, sessionFactory, runnerDeps = {}, prepareRound, keepAwakeFactory } = {}) {
   if (!store) throw new Error('createBridge requires a store');
-  let server = null;
-  let active = null; // {runId, signal, promise}
-  let lastLiveEndAt = store.getLastLiveEndAt ? (store.getLastLiveEndAt() || 0) : 0;
-  let statusState = { runId: null, state: 'idle', currentIndex: 0, currentFbId: null, total: 0, message: '' };
+  const bridgeState = createBridgeState({ store });
+  let server = bridgeState.server;
+  let active = bridgeState.active;
+  let lastLiveEndAt = bridgeState.lastLiveEndAt;
+  let statusState = bridgeState.statusState;
   const makeKeepAwake = keepAwakeFactory === undefined ? () => startKeepAwake() : keepAwakeFactory;
 
   const cooldownRemainingSec = () => {
@@ -485,7 +541,46 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
         sendJson(res, 202, { runId });
         return;
       }
-      sendJson(res, 404, { error: 'not-found' });
+      // Static app serving (same-origin forever-fix): when this helper is opened
+      // directly (http://127.0.0.1:17654/), the app lives on the SAME origin as the
+      // bridge — so Post-to-all / schedules never cross the browser's Local Network
+      // Access wall that blocks public HTTPS pages (GitHub Pages) from reaching
+      // 127.0.0.1. Only a fixed whitelist of files is served, and any path that
+      // escapes the repo root is rejected outright.
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const pathname = url.pathname === '/' ? '/index.html' : url.pathname;
+        const staticFile = resolveStatic(pathname);
+        if (staticFile) {
+          let body = null;
+          let readError = null;
+          try {
+            body = readFileSync(staticFile.path);
+          } catch (err) {
+            readError = err;
+          }
+          if (body !== null) {
+            const headers = {
+              'Content-Type': staticFile.contentType || contentTypeFor(staticFile.path),
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': '*',
+            };
+            res.writeHead(200, headers);
+            if (req.method === 'HEAD') res.end();
+            else res.end(body);
+            return;
+          }
+          sendJson(res, 500, {
+            error: 'app-read-failed',
+            detail: String((readError && readError.message) || readError)
+          });
+          return;
+        }
+        if (!pathname.startsWith('/api/')) {
+          sendJson(res, 404, { error: 'app-not-found' });
+          return;
+        }
+      }
+      sendJson(res, 404, { error: 'not found' });
     } catch (e) {
       if (!res.headersSent) sendJson(res, 500, { error: 'internal', message: String((e && e.message) || e) });
       else res.end();
@@ -493,6 +588,7 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
   };
 
   return {
+    serverHandler,
     async listen(port = config.port) {
       server = createServer(serverHandler);
       await new Promise((resolveListen, rejectListen) => {

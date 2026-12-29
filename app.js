@@ -1552,8 +1552,17 @@
     });
   }
 
-  /* ---- Auto-poster bridge (desktop helper) ---- */
-  var AUTO_BRIDGE_URL = 'http://127.0.0.1:17654';
+  /* ---- Auto-poster bridge (desktop helper) ----
+     When the helper serves this app (http://127.0.0.1:17654) we are on the
+     same origin as the API, so the bridge URL resolves to '' and fetch()
+     uses relative URLs - zero CORS and zero Local Network Access issues.
+     Served from GitHub Pages (public https) Chrome blocks calls to 127.0.0.1
+     regardless of headers, so we still fall back to the helper URL there and
+     tell the user exactly what to open. */
+  var AUTO_BRIDGE_URL =
+    location.port === '17654'
+      ? ''
+      : 'http://127.0.0.1:17654';
   var AUTO_MEDIA_MAX = 26214400;
   var autoStatusEl = document.getElementById('auto-status');
   var btnAutoSendEl = document.getElementById('btn-auto-send');
@@ -1617,7 +1626,7 @@
   function renderAutoStatus() {
     if (autoRunActive) return;
     if (!autoHealth) {
-      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README).');
+      setAutoStatus('Auto-poster not running — start the helper on this Mac, then open http://127.0.0.1:17654 (see README).');
     } else if (!autoHealth.config.dryRun && autoHealth.cooldownRemainingSec > 0) {
       setAutoStatus('Auto-poster ready — next live run in ' + autoHealth.cooldownRemainingSec + 's.');
     } else if (autoHealth.config.dryRun) {
@@ -1717,7 +1726,7 @@
     return fetchAutoResults().then(function (synced) {
       if (!synced) {
         updateAutoButtons();
-        setAutoStatus('Auto-poster not running — start the helper on this Mac (see README).');
+        setAutoStatus('Auto-poster not running — start the helper on this Mac, then open http://127.0.0.1:17654 (see README).');
         return false;
       }
       return doSendAutoRound();
@@ -1802,7 +1811,7 @@
     }).catch(function (e) {
       autoEngineBusy = false;
       updateAutoButtons();
-      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README).');
+      setAutoStatus('Auto-poster not running — start the helper on this Mac, then open http://127.0.0.1:17654 (see README).');
       return false;
     });
   }

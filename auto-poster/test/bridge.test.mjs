@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../src/config.js';
 import { createResultStore } from '../src/store.js';
-import { createBridge } from '../src/bridge.js';
+import { createBridge, createBridgeState } from '../src/bridge.js';
 
 let tmp, store, config, bridge, base, visited, scripted;
 
@@ -321,6 +321,69 @@ test('helper schedule rejects an invalid round', async () => {
     body: JSON.stringify({ id: 'sch-test-3', scheduledAt: new Date(Date.now() + 60000).toISOString(), round: ROUND([]) }),
   });
   assert.equal(r.status, 422);
+});
+
+test('static app is served from the helper (same origin) and blocks traversal', async () => {
+  const state = createBridgeState();
+  const mkRes = () => {
+    const r = {
+      headers: {},
+      statusCode: 0,
+      body: '',
+      setHeader(k, v) { this.headers[k.toLowerCase()] = String(v); },
+      writeHead(c, h) { this.statusCode = c; if (h) for (const [k, v] of Object.entries(h)) this.headers[k.toLowerCase()] = String(v); },
+      write(chunk) { this.body += chunk; return true; },
+      end(chunk) { if (chunk) this.body += chunk; this.ended = true; },
+    };
+    return r;
+  };
+  const handle = async (method, url, headers = {}) => {
+    const res = mkRes();
+    await bridge.serverHandler({ method, url, headers, on: () => {} }, res);
+    return res;
+  };
+
+  const index = await handle('GET', '/', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(index.statusCode, 200);
+  assert.match(index.body, /<html/);
+  assert.equal(index.headers['content-type'], 'text/html; charset=utf-8');
+  assert.equal(index.headers['cache-control'], 'no-store');
+  assert.equal(index.headers['access-control-allow-origin'], '*');
+
+  const js = await handle('GET', '/app.js', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(js.statusCode, 200);
+  assert.equal(js.headers['content-type'], 'text/javascript; charset=utf-8');
+  assert.match(js.body, /AUTO_BRIDGE_URL/);
+
+  const head = await handle('HEAD', '/', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(head.statusCode, 200);
+  assert.equal(head.body, '');
+
+  const manifest = await handle('GET', '/manifest.webmanifest', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(manifest.statusCode, 200);
+  assert.equal(manifest.headers['content-type'], 'application/manifest+json; charset=utf-8');
+  assert.match(manifest.body, /Facebook Group Poster/);
+
+  const icon = await handle('GET', '/icons/icon-192.png', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(icon.statusCode, 200);
+  assert.equal(icon.headers['content-type'], 'image/png');
+  assert.ok(icon.body.length > 0);
+
+  const missing = await handle('GET', '/no-such-page.html', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(missing.statusCode, 404);
+  assert.equal(JSON.parse(missing.body).error, 'app-not-found');
+
+  for (const evil of ['/..%2f..%2fpackage.json', '/%2e%2e/package.json']) {
+    const r = await handle('GET', evil, { origin: 'http://127.0.0.1:17654' });
+    assert.equal(r.statusCode, 404);
+    assert.equal(JSON.parse(r.body).error, 'app-not-found');
+  }
+
+  // Unknown API routes still 404 with the API error shape (static serving
+  // only applies to non-/api paths).
+  const api = await handle('GET', '/api/does-not-exist', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(api.statusCode, 404);
+  assert.match(api.body, /not found/i);
 });
 
 test('interrupted group appears in GET /results as uncertain/interrupted', async () => {
