@@ -302,6 +302,7 @@ try {
   await sleep(200);
   check('compose: selected-groups link shows ticked count', await evaluate(`(document.getElementById('compose-groups-link')?.textContent || '').includes('1 group selected')`), await evaluate(`document.getElementById('compose-groups-link')?.textContent`));
   check('compose: send link enabled with a group selected', await evaluate(`document.getElementById('compose-send-link')?.disabled === false`));
+  await evaluate(`(() => { window.__openedUrl = ''; window.__origOpen = window.open.bind(window); window.open = function (u) { window.__openedUrl = String(u); return {}; }; window.__clipCalls = []; const fake = { write: async () => { window.__clipCalls.push('write'); }, writeText: async t => { window.__clipCalls.push('text:' + t); } }; try { Object.defineProperty(window.navigator, 'clipboard', { value: fake, configurable: true }); } catch (e) { window.navigator.clipboard = fake; } return true; })()`);
   await evaluate(`document.getElementById('compose-send-link')?.click()`);
   await sleep(200);
   check('compose: send link opens queue', await evaluate(`!document.getElementById('panel-queue').hidden`));
@@ -323,6 +324,13 @@ try {
   await evaluate(`document.querySelector('#queue-list input[type=checkbox]')?.click()`);
   await sleep(300);
   check('queue: re-ticking in round list restores selection everywhere', await evaluate(`document.getElementById('compose-groups-link').textContent.includes('1 group selected') && document.querySelector('#compose-group-list input[type=checkbox]').checked === true && document.querySelector('#group-list input[type=checkbox]').checked === true`));
+  check('compose: Publish button labels the action', await evaluate(`(document.getElementById('compose-send-link')?.textContent || '').includes('Publish') && (document.getElementById('btn-copy-open')?.textContent || '').includes('Publish')`));
+  await evaluate(`document.querySelector('[data-tab="compose"]').click()`);
+  await sleep(200);
+  await evaluate(`window.__openedUrl = ''; window.__clipCalls = []; document.getElementById('compose-send-link').click()`);
+  await sleep(800);
+  check('compose: Publish copies post and opens next ticked group', await evaluate(`window.__openedUrl.includes('groups/123456789') && window.__clipCalls.length >= 1 && !document.getElementById('panel-queue').hidden`), await evaluate(`window.__openedUrl + '|' + JSON.stringify(window.__clipCalls || [])`));
+  await evaluate(`window.open = window.__origOpen`);
 
   // Facebook Login + sync with a fake SDK and stubbed Graph fetch
   await evaluate(`document.querySelector('[data-tab="groups"]').click()`);

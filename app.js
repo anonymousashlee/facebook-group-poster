@@ -197,7 +197,10 @@
     composeGroupsLinkEl.addEventListener('click', function () { switchTab('groups'); });
   }
   if (composeSendLinkEl) {
-    composeSendLinkEl.addEventListener('click', function () { switchTab('queue'); });
+    composeSendLinkEl.addEventListener('click', function () {
+      switchTab('queue');
+      if (btnCopyOpenEl) btnCopyOpenEl.click();
+    });
   }
 
   if (postTextEl) {
