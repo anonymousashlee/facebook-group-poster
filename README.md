@@ -1,11 +1,14 @@
 # Facebook Group Poster
 
-Compose a post once — text, a link to share, and/or photos/videos — then
-step through your Facebook groups one by one. For each group the app
-copies your post and opens the group; you paste, attach the same
-photos/video, and tap **Post** in Facebook. Back in the app you mark
-the group Posted, Pending approval, or Skipped, and it moves to the
-next group. Progress is saved, so you can stop and resume any time.
+**One simple screen:** write a post once — text, a link to share,
+and/or photos/videos — tick your groups (all synced groups start
+ticked), choose **Post now** or **Schedule at** a time, and tap the big
+**POST TO ALL GROUPS** button. With the desktop helper running (below),
+it posts to every selected group by itself; scheduled posts fire from
+the open tab at their saved times, and you can save many. The older
+manual flow (copy per group, paste in Facebook, mark Posted/Pending/
+Skipped) still exists in the code as a fallback but is hidden from the
+simple interface. Keep this tab open while posting/scheduling.
 
 For the groups **you are a member of** (not just groups you admin).
 
@@ -15,12 +18,12 @@ For the groups **you are a member of** (not just groups you admin).
    link to share (optional; may be the whole post), and/or add up to
    10 photos/videos. Picked media are shown as ordered thumbnails
    with their filenames underneath.
-2. **Groups** — Paste each Facebook group link (or its id), give it a
-   name if you like, and tick the groups to include in this round.
-   You can also tick/untick groups one by one in Compose and in the
-   Queue's "All groups in this round" list — it's the same selection
-   everywhere.
-3. **Queue** — Tap **Publish to this group** (or **Publish to selected
+2. **Groups** — Synced groups are ticked by default in the simple
+   screen's "All groups in this round" list; untick any to skip them.
+   Tap **Sync groups** to reveal the Groups panel for adding/importing
+   more (paste a group link/id, or the sync bookmarklet import below).
+3. **Post** — Tap the big **POST TO ALL GROUPS** button (now), or pick
+   **Schedule at** + a time first. (Manual fallback, hidden: **Publish to this group** (or **Publish to selected
    groups** in Compose). The post text (plus your
    link) goes to the clipboard and the group opens in Facebook.
    Paste it, attach the same photos/video, and post — each post
