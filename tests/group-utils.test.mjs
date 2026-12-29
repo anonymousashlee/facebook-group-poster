@@ -102,6 +102,15 @@ test('parseGroupRef rejects prose and non-Facebook hosts', () => {
   assert.equal(U.parseGroupRef('https://evilfacebook.com/groups/999'), null);
   assert.equal(U.parseGroupRef('https://www.facebook.com/profile.php?id=groups/999'), null);
 });
+test('parseGroupRef extracts facebook group URL from surrounding copied text', () => {
+  assert.deepEqual(U.parseGroupRef('Join us https://www.facebook.com/groups/505333566499386/ today'), { fbId: '505333566499386' });
+  assert.deepEqual(U.parseGroupRef('Delhi NCR\nhttps://www.facebook.com/groups/123456789\n2h ago'), { fbId: '123456789' });
+  assert.deepEqual(U.parseGroupRef('"https://m.facebook.com/groups/9926188922brahman/?ref=share"'), { fbId: '9926188922brahman' });
+});
+test('parseGroupRef still rejects prose and non-Facebook group urls in text', () => {
+  assert.equal(U.parseGroupRef('see https://example.com/groups/999/details'), null);
+  assert.equal(U.parseGroupRef('join https://evilfacebook.com/groups/999 today'), null);
+});
 test('parseGroupRef accepts bare id with trailing slash and scheme-less www host', () => {
   assert.deepEqual(U.parseGroupRef('98765/'), { fbId: '98765' });
   assert.deepEqual(U.parseGroupRef('www.facebook.com/groups/555/?ref=x'), { fbId: '555' });

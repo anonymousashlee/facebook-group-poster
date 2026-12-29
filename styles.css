@@ -142,7 +142,8 @@ textarea { min-height: 130px; resize: vertical; }
 .compose-send { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .compose-send .btn { width: 100%; }
 
-.group-list, .queue-list { list-style: none; margin: 14px 0 0; padding: 0; }
+.group-list, .queue-list, .compose-group-list { list-style: none; margin: 14px 0 0; padding: 0; }
+.compose-group-list .group-row { margin-top: 8px; }
 .group-row, .queue-row {
   display: flex; align-items: center; gap: 10px;
   border: 1px solid var(--border); border-radius: 10px;

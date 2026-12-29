@@ -4,13 +4,17 @@
   function parseGroupRef(raw) {
     if (typeof raw !== 'string') return null;
     var s = raw.trim();
-    if (!s || /\s/.test(s)) return null;
-    var match = s.match(/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*facebook\.com\/groups\/([^/?#]+)/i)
-      || s.match(/^\/?groups\/([^/?#]+)/i)
+    if (!s) return null;
+    var match = s.match(/^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*facebook\.com\/groups\/([^\s\/?#"<>)\]]+)/i)
+      || s.match(/^\/?groups\/([^\s\/?#"<>)\]]+)/i)
       || s.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\/?$/);
-    if (!match) return null;
+    if (!match) {
+      var found = extractGroupsFromText(s);
+      return found && found.length ? { fbId: found[0].fbId } : null;
+    }
     var fbId = match[1];
     try { fbId = decodeURIComponent(fbId); } catch (e) { /* keep raw segment */ }
+    if (/^\d+\.$/.test(fbId)) fbId = fbId.slice(0, -1);
     return fbId ? { fbId: fbId } : null;
   }
 

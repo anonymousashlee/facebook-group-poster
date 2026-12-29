@@ -309,6 +309,20 @@ try {
   await evaluate(`document.getElementById('compose-groups-link')?.click()`);
   await sleep(200);
   check('compose: groups link opens groups with checkmarks', await evaluate(`!document.getElementById('panel-groups').hidden && document.querySelectorAll('#group-list input[type=checkbox]:checked').length === 1`));
+  check('compose: all groups listed with checkmarks', await evaluate(`document.querySelectorAll('#compose-group-list .compose-group-row').length === 1 && document.querySelector('#compose-group-list input[type=checkbox]:checked') !== null && document.querySelector('#compose-group-list').textContent.includes('Test Deals')`));
+  await evaluate(`document.querySelector('#compose-group-list input[type=checkbox]')?.click()`);
+  await sleep(300);
+  check('compose: unticking a group syncs count, queue and groups tab', await evaluate(`document.getElementById('compose-groups-link').textContent.includes('0 groups selected') && document.getElementById('compose-send-link').disabled === true && document.querySelector('#group-list input[type=checkbox]').checked === false`));
+  await evaluate(`document.querySelector('#compose-group-list input[type=checkbox]')?.click()`);
+  await sleep(300);
+  check('compose: re-ticking restores count 1 everywhere', await evaluate(`document.getElementById('compose-groups-link').textContent.includes('1 group selected') && document.querySelector('#group-list input[type=checkbox]').checked === true && document.querySelector('#queue-list').textContent.includes('Test Deals')`));
+  check('queue: round list rows have per-group checkmarks', await evaluate(`document.querySelectorAll('#queue-list input[type=checkbox]').length === 1 && document.querySelector('#queue-list input[type=checkbox]').checked === true`));
+  await evaluate(`document.querySelector('#queue-list input[type=checkbox]')?.click()`);
+  await sleep(300);
+  check('queue: unticking in round list syncs compose and groups tab', await evaluate(`document.getElementById('compose-groups-link').textContent.includes('0 groups selected') && document.querySelector('#compose-group-list input[type=checkbox]').checked === false && document.querySelector('#group-list input[type=checkbox]').checked === false`));
+  await evaluate(`document.querySelector('#queue-list input[type=checkbox]')?.click()`);
+  await sleep(300);
+  check('queue: re-ticking in round list restores selection everywhere', await evaluate(`document.getElementById('compose-groups-link').textContent.includes('1 group selected') && document.querySelector('#compose-group-list input[type=checkbox]').checked === true && document.querySelector('#group-list input[type=checkbox]').checked === true`));
 
   // Facebook Login + sync with a fake SDK and stubbed Graph fetch
   await evaluate(`document.querySelector('[data-tab="groups"]').click()`);

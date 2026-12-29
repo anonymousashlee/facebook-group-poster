@@ -142,6 +142,7 @@
 
   var composeGroupsLinkEl = document.getElementById('compose-groups-link');
   var composeSendLinkEl = document.getElementById('compose-send-link');
+  var composeGroupListEl = document.getElementById('compose-group-list');
 
   function renderComposeGroupsLink() {
     var count = state.groups.filter(function (g) { return g.enabled; }).length;
@@ -149,6 +150,47 @@
       composeGroupsLinkEl.textContent = '✓ ' + count + (count === 1 ? ' group' : ' groups') + ' selected — choose groups';
     }
     if (composeSendLinkEl) composeSendLinkEl.disabled = count === 0;
+    renderComposeGroupList();
+  }
+
+  function renderComposeGroupList() {
+    if (!composeGroupListEl) return;
+    composeGroupListEl.innerHTML = '';
+    if (!state.groups.length) {
+      var empty = document.createElement('li');
+      empty.className = 'compose-group-row queue-row';
+      empty.textContent = 'No groups yet — add groups in the Groups tab.';
+      composeGroupListEl.appendChild(empty);
+      return;
+    }
+    state.groups.forEach(function (g) {
+      var row = document.createElement('li');
+      row.className = 'compose-group-row group-row';
+      var checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = !!g.enabled;
+      checkbox.setAttribute('aria-label', 'Include ' + g.name + ' in this round');
+      checkbox.addEventListener('change', function () {
+        g.enabled = checkbox.checked;
+        if (checkbox.checked) g.notInLastSync = false;
+        saveState();
+        renderGroups();
+        if (typeof renderQueue === 'function') renderQueue();
+      });
+      row.appendChild(checkbox);
+      var grow = document.createElement('div');
+      grow.className = 'grow';
+      var nameEl = document.createElement('div');
+      nameEl.className = 'group-name';
+      nameEl.textContent = g.name;
+      var metaEl = document.createElement('div');
+      metaEl.className = 'queue-meta';
+      metaEl.textContent = 'facebook.com/groups/' + g.fbId + (g.notInLastSync ? ' · Not in last import' : '');
+      grow.appendChild(nameEl);
+      grow.appendChild(metaEl);
+      row.appendChild(grow);
+      composeGroupListEl.appendChild(row);
+    });
   }
 
   if (composeGroupsLinkEl) {
@@ -504,6 +546,18 @@
       state.groups.forEach(function (g) {
         var row = document.createElement('li');
         row.className = 'queue-row';
+        var checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = !!g.enabled;
+        checkbox.setAttribute('aria-label', 'Include ' + g.name + ' in this round');
+        checkbox.addEventListener('change', function () {
+          g.enabled = checkbox.checked;
+          if (checkbox.checked) g.notInLastSync = false;
+          saveState();
+          renderGroups();
+          renderQueue();
+        });
+        row.appendChild(checkbox);
         var grow = document.createElement('div');
         grow.className = 'grow';
         var nameEl = document.createElement('div');
