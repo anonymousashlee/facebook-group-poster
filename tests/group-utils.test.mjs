@@ -39,7 +39,7 @@ test('createUid returns unique non-empty strings', () => {
 });
 test('normalizeState returns defaults for null/garbage', () => {
   const d = U.normalizeState(null);
-  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '', pageLastSyncAt: '', fbWelcomeDismissed: false });
+  assert.deepEqual(d, { postText: '', postLink: '', groups: [], records: {}, media: [], delaySeconds: 30, fbAppId: '', fbAutoSync: true, fbLastSyncAt: '', pageLastSyncAt: '', fbWelcomeDismissed: false, schedules: [] });
   assert.deepEqual(U.normalizeState('junk'), d);
   assert.deepEqual(U.normalizeState(42), d);
 });
