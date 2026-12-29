@@ -261,3 +261,39 @@ test('queueOrdinal numbers the current group among enabled groups', () => {
   assert.equal(U.queueOrdinal([], {}), null);
   assert.equal(U.queueOrdinal(null, {}), null);
 });
+test('buildAutoRound collects ticked unmarked groups, media, composed text', () => {
+  const s = U.normalizeState({ postText: 'Hi', postLink: 'https://x.example',
+    groups: [{uid:'u1',fbId:'111',name:'A',enabled:true},{uid:'u2',fbId:'222',name:'B',enabled:false},{uid:'u3',fbId:'333',name:'C',enabled:true}],
+    records: { u3: {status:'posted', at:'2026-01-01T00:00:00.000Z'} },
+    media: [{uid:'m1',name:'p.jpg',kind:'image',mime:'image/jpeg',size:10}] });
+  assert.deepEqual(U.buildAutoRound(s), { version:1, text:'Hi', link:'https://x.example',
+    composed:'Hi\nhttps://x.example',
+    groups:[{uid:'u1',fbId:'111',name:'A',url:'https://www.facebook.com/groups/111/'}],
+    media:[{uid:'m1',name:'p.jpg',kind:'image',mime:'image/jpeg',size:10}] });
+});
+test('buildAutoRound null when empty post or no eligible groups', () => {
+  assert.equal(U.buildAutoRound(U.normalizeState({ groups:[{uid:'u1',fbId:'1',enabled:true}] })), null);
+  assert.equal(U.buildAutoRound(U.normalizeState({ postText:'x', groups:[{uid:'u1',fbId:'1',enabled:false}] })), null);
+  assert.equal(U.buildAutoRound(null), null);
+});
+test('applyAutoResults maps outcomes by fbId without overwriting or mutating', () => {
+  const s = U.normalizeState({ groups:[{uid:'u1',fbId:'111',enabled:true},{uid:'u2',fbId:'222',enabled:true}],
+    records:{ u2:{status:'skipped', at:'t0'} } });
+  const before = JSON.stringify(s.records);
+  const out = U.applyAutoResults(s, [
+    {fbId:'111', outcome:'posted', at:'t1'},
+    {fbId:'222', outcome:'posted', at:'t2'},
+    {fbId:'999', outcome:'posted', at:'t3'},
+    {fbId:'111', outcome:'failed', reason:'media', at:'t4'} ]);
+  assert.deepEqual(out.records.u1, {status:'posted', at:'t1'});
+  assert.deepEqual(out.records.u2, {status:'skipped', at:'t0'});
+  assert.equal(out.posted, 1); assert.equal(out.pending, 0); assert.equal(out.changed, true);
+  assert.equal(JSON.stringify(s.records), before);
+});
+test('applyAutoResults maps uncertain/pending to pending status', () => {
+  const s = U.normalizeState({ groups:[{uid:'u1',fbId:'111',enabled:true},{uid:'u2',fbId:'222',enabled:true}] });
+  const out = U.applyAutoResults(s, [{fbId:'111',outcome:'uncertain',at:'t1'},{fbId:'222',outcome:'pending'}]);
+  assert.deepEqual(out.records.u1, {status:'pending', at:'t1'});
+  assert.deepEqual(out.records.u2, {status:'pending', at:''});
+  assert.equal(out.pending, 2);
+});

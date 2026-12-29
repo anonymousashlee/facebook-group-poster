@@ -282,6 +282,63 @@
     return summary;
   }
 
+  function buildAutoRound(state) {
+    if (!isPlainObject(state)) return null;
+    var composed = composePostText(state.postText, state.postLink);
+    if (!composed) return null;
+    var recs = isPlainObject(state.records) ? state.records : {};
+    var groups = [];
+    if (Array.isArray(state.groups)) {
+      state.groups.forEach(function (g) {
+        if (!g || !g.enabled || recs[g.uid]) return;
+        groups.push({ uid: g.uid, fbId: g.fbId, name: g.name, url: buildGroupUrl(g.fbId) });
+      });
+    }
+    if (!groups.length) return null;
+    var media = [];
+    if (Array.isArray(state.media)) {
+      state.media.forEach(function (m) {
+        if (!isPlainObject(m)) return;
+        media.push({ uid: m.uid, name: m.name, kind: m.kind, mime: m.mime, size: m.size });
+      });
+    }
+    return {
+      version: 1,
+      text: typeof state.postText === 'string' ? state.postText : '',
+      link: typeof state.postLink === 'string' ? state.postLink : '',
+      composed: composed,
+      groups: groups,
+      media: media
+    };
+  }
+
+  function applyAutoResults(state, results) {
+    var records = {};
+    var posted = 0;
+    var pending = 0;
+    if (!isPlainObject(state)) return { records: records, posted: 0, pending: 0, changed: false };
+    var src = isPlainObject(state.records) ? state.records : {};
+    Object.keys(src).forEach(function (k) {
+      if (isPlainObject(src[k])) records[k] = { status: src[k].status, at: src[k].at };
+    });
+    if (!Array.isArray(results)) return { records: records, posted: 0, pending: 0, changed: false };
+    var uidByFbId = Object.create(null);
+    if (Array.isArray(state.groups)) {
+      state.groups.forEach(function (g) {
+        if (g && g.fbId && !uidByFbId[g.fbId]) uidByFbId[g.fbId] = g.uid;
+      });
+    }
+    results.forEach(function (r) {
+      if (!isPlainObject(r) || typeof r.fbId !== 'string' || !r.fbId) return;
+      var uid = uidByFbId[r.fbId];
+      if (!uid || records[uid]) return;
+      var at = typeof r.at === 'string' ? r.at : '';
+      if (r.outcome === 'posted') { records[uid] = { status: 'posted', at: at }; posted += 1; }
+      else if (r.outcome === 'pending' || r.outcome === 'uncertain') { records[uid] = { status: 'pending', at: at }; pending += 1; }
+    });
+    return { records: records, posted: posted, pending: pending, changed: posted + pending > 0 };
+  }
+
   function createUid() {
     if (global.crypto && typeof global.crypto.randomUUID === 'function') {
       return global.crypto.randomUUID();
@@ -313,6 +370,8 @@
     firstPendingGroup: firstPendingGroup,
     queueOrdinal: queueOrdinal,
     progressSummary: progressSummary,
+    buildAutoRound: buildAutoRound,
+    applyAutoResults: applyAutoResults,
     createUid: createUid
   };
 
