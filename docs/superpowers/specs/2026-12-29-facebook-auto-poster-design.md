@@ -1,7 +1,7 @@
 # Facebook Auto-Poster (Desktop Helper) — Design
 
 - Date: 2026-12-29
-- Status: Approved by partner 2026-12-29 (design sketch approved; this doc is the written record)
+- Status: Approved by partner 2026-12-29 (design sketch approved; builder-check resolutions folded in same day — see Resolutions)
 - Repo/branch: FacebookGroupPoster, `feature/facebook-group-poster` (GitHub Pages deploys from this branch)
 - Predecessors: `2026-12-28-facebook-group-poster-design.md` (manual one-by-one queue),
   `2026-12-28-facebook-login-sync-design.md`, `2026-12-29-facebook-page-sync-design.md`,
@@ -199,8 +199,8 @@ Files:
   mode), `test`.
 - `auto-poster/src/config.js` — defaults + CLI/env overrides:
   `{ port:17654, delayMinSec:45, delayMaxSec:90, maxGroupsPerRun:5,
-  dryRun:false, mediaMaxBytes:26214400 (25 MiB), profileDir:'.poster-profile',
-  resultsDir:'results' }`. First run starts in dry-run unless config says
+  cooldownSec:60, dryRun:false, mediaMaxBytes:26214400 (25 MiB, bridge
+  mode only), profileDir:'.poster-profile', resultsDir:'results' }`. First run starts in dry-run unless config says
   otherwise (builder call: `dryRun:true` default in shipped config example,
   flipped by the user after their test).
 - `auto-poster/src/bridge.js` — http server bound to 127.0.0.1 only.
@@ -209,7 +209,8 @@ Files:
   origin), `Access-Control-Allow-Private-Network: true` for Chrome PNA
   preflights. Endpoints:
   - `GET /health` → `{ok, version, config:{delayMinSec,delayMaxSec,
-    maxGroupsPerRun,dryRun}, loggedIn:<bool|null>, runActive}`
+    maxGroupsPerRun,cooldownSec,dryRun}, loggedIn:<bool|null>, runActive,
+    cooldownRemainingSec}`
   - `POST /round` → validate (version, ≤200 groups, text-or-link present,
     media count ≤10, each ≤ mediaMaxBytes, base64 decodable) → 202
     `{runId}`; 409 if a run is active; 413/422 with field reasons otherwise.
@@ -235,12 +236,9 @@ Files:
   1. `page.goto(groupUrl)` (timeout 30s), wait for composer affordance.
   2. Login-wall check: password input / login form visible → throw
      `login-required` (runner aborts run, leaves browser open on the login
-     page headed; user logs in, re-sends round — already-posted groups in
-     the app are marked only from results, so a resend must be trimmed by
-     the app: payload builder excludes groups with existing Posted records
-     unless they are re-ticked into a fresh round — builder to confirm exact
-     interaction with queue records during planning; default: payload =
-     ticked groups with **no record yet**).
+     page headed; user logs in, re-sends round — the payload builder sends
+     only ticked groups with **no queue record yet**, so already-marked
+     groups are never resent; see §4b recovery rules).
   3. Checkpoint scan (pre- and post-fill): body text matches for checkpoint /
      "Enter the code" / CAPTCHA / "suspicious activity" / phone-confirm →
      throw `checkpoint` → run aborts, screenshot, no further groups.
@@ -256,9 +254,11 @@ Files:
      ignores naive value sets.
   6. Media (if any): click "Photo/video" button in composer → expect
      filechooser (with hidden `input[type=file accept]` fallback) →
-     `setInputFiles(tempPaths)` (base64 decoded to `results/tmp/` files,
-     cleaned after) → wait for upload previews & Post enabled (timeout 60s
-     for video, 30s photos; timeout → `failed-media`).
+     `setInputFiles(tempPaths)` (bridge base64 decoded, or --media-dir
+     paths; HEIC/HEIF converted to JPEG via `sips` first — see Media;
+     temp copies cleaned after) → wait for upload previews & Post enabled
+     (timeout scales with file size: max(60s, size-based estimate);
+     timeout → `failed-media`).
   7. Dry-run: screenshot, outcome `dry-run`, close composer without posting
      (Escape / discard if dialog offers it; never click Post).
   8. Post: `getByRole('button', {name:/^post$/i})` enabled → click → wait
@@ -289,15 +289,28 @@ Files:
 
 ### 3. Media transfer
 
-Bridge mode: payload media entries `{name, mime, base64}`; helper enforces
-`mediaMaxBytes` (default 25 MiB/file) → oversize file fails only its groups
-with reason `media-too-large` (pre-flight: the app checks sizes before POST
-and warns, offering manual posting instead). Facebook's own upload is the
-real transfer; the helper's temp copies are deleted after each group.
-CLI mode: files by name from --media-dir, same size cap enforced.
-Rationale for the cap: JSON+base64 through a localhost bridge is fine for
-photos and short clips, untenable for long videos; manual attach remains
-the path for those (documented, not hidden).
+Partner's real posts are **mixed photos and videos from a phone** (confirmed
+2026-12-29) — large MOV/MP4 clips and HEIC photos are the normal case, not
+an edge. Transfer therefore has two paths:
+
+- **Bridge mode (text/link and small photos):** payload media entries
+  `{name, mime, base64}`; helper enforces `mediaMaxBytes` (default
+  25 MiB/file). The app pre-flights sizes before POST: if any selected file
+  exceeds the cap, Send is blocked with guidance to use folder mode for
+  this round (exact steps named), never a silent partial send.
+- **Folder mode (the normal path for video/big rounds):** the partner puts
+  the original files in a Mac folder (AirDrop/Downloads), exports the round
+  JSON from the app, and runs the CLI with `--media-dir`. Files are read
+  from disk — no base64, no size cap beyond Facebook's own upload limits —
+  and Playwright uploads from filesystem paths. Folder mode is presented in
+  the app's blocked-oversize guidance and README as a first-class path, not
+  a fallback.
+- **HEIC/HEIF:** helper converts `.heic`/`.heif` inputs to JPEG temp files
+  with macOS `sips` (built-in, zero dependency) before upload; conversion
+  failure falls back to uploading the original, and a Facebook rejection
+  surfaces as that group's `failed-media`. MOV/MP4 pass through unchanged.
+- Helper temp copies (bridge-decoded or converted) are deleted after each
+  group; originals in --media-dir are never modified.
 
 ### 4. Results semantics (shared contract)
 
@@ -310,6 +323,44 @@ Pending approval (user verifies in Facebook — the app must not claim these
 are live); dry-run/skipped/failed→no mark. `checkpoint`/`login-required`/
 `rate-limited` additionally abort the run (later groups get no result rows
 at all, so the app leaves them untouched — resend resumes them).
+
+### 4b. Supervision, recovery, and batching (builder-check resolutions)
+
+Settled 2026-12-29 from the builder-check (see Resolutions below); these are
+builder calls the partner can override at doc approval:
+
+- **You do not need to watch every group.** The helper persists run state
+  (`results/run-state.json`: runId, per-group `started` markers) and appends
+  each outcome to `results/results-<runId>.jsonl` *before* moving to the
+  next group. Results survive helper/app/Mac restarts.
+- **Marks reconcile on return.** Whenever the Queue panel is shown and the
+  helper is online, the app fetches the last run's results and applies them
+  idempotently (`applyAutoResults` never overwrites an existing record), so
+  closing the tab mid-run loses nothing. The app fetches/applies *before*
+  enabling Send on a fresh view, which closes the duplicate-post hole.
+- **Crash-after-Post rule:** a group with a `started` marker but no outcome
+  in the last run is reported by the helper as outcome `uncertain` with
+  reason `interrupted` when its results are fetched. The app marks it
+  Pending approval (verify in Facebook) and the payload builder excludes
+  recorded groups, so it is never auto-resent — duplicates are prevented by
+  construction, at the cost of one manual verification.
+- **Keep-awake:** while a live run is active the helper spawns macOS
+  `caffeinate -i` and kills it at run end (sleeping mid-run stalls uploads
+  and risks the interrupted case above). Recommended anyway: stay nearby
+  for the first runs — a checkpoint/login screen may need you in the helper
+  window; subsequent batches can run unattended.
+- **`maxGroupsPerRun` is a chunk size, not a ceiling.** After a capped run
+  the partner may immediately re-send the remaining ticked groups (the
+  partner's core goal is all selected groups per round). Between live runs
+  the helper enforces a configurable cooldown (default `cooldownSec: 60`,
+  0 disables; dry-runs exempt) and reports `cooldownRemainingSec` via
+  /health so the app can show "ready in Xs" instead of failing the send.
+  No per-day ceiling in v1.
+- **Group formats are uniform** (partner-confirmed: all normal discussion
+  groups she can post in). One composer flow is assumed; a missing composer
+  in any single group is that group's `failed-composer` outcome and the run
+  continues — it does not abort the run. Checkpoint-class signals still
+  abort everything.
 
 ### 5. Docs and in-app honesty
 
@@ -350,8 +401,16 @@ at all, so the app leaves them untouched — resend resumes them).
   3. Live-run those 2 groups (prefer groups the user manages); verify posts
      appear (or sit in pending approval), app marks match reality.
   4. Photo post + link-only post live runs (2 groups each).
-  5. Batch run at cap=5 with default delays; confirm pacing + marks.
-  6. Kill-switch drill: cancel mid-run; checkpoint behaviour is observed,
+  5. Mixed-media run incl. one HEIC photo and one >25 MiB phone video via
+     folder mode; confirm conversion, upload, and that bridge mode correctly
+     blocks oversize with guidance.
+  6. Batch run at cap=5 with default delays; confirm pacing + marks; resend
+     immediately to confirm the cooldown gate, then after it expires.
+  7. Recovery drill: start a run, close the app tab (and restart the helper),
+     reopen — marks reconcile, no group is posted twice; simulate an
+     interrupted group (kill helper mid-post in a test run) and confirm it
+     lands as Pending approval, not resent.
+  8. Kill-switch drill: cancel mid-run; checkpoint behaviour is observed,
      not provoked deliberately.
   Success criteria in order: dry-run fidelity → 2-group live correctness →
   batch correctness. Scaling beyond tested batches is the user's manual
@@ -361,8 +420,8 @@ at all, so the app leaves them untouched — resend resumes them).
 
 - Exact locator candidate lists/order per composer step and their fixture
   HTML (synthetic minimal replicas, not scraped Facebook markup in-repo).
-- Whether payload excludes already-recorded groups by default (design
-  default above: yes — ticked AND no record) and its exact Queue UX wording.
+- Exact Queue UX wording for send/cooldown/oversize-blocked states (the
+  behaviours themselves are decided in §4b/§3).
 - Bridge port conflict handling (clear error message if 17654 is taken;
   `--port` override documented alongside the app constant).
 - Pending-detection heuristics tuning against the live test groups.
@@ -370,6 +429,23 @@ at all, so the app leaves them untouched — resend resumes them).
   is the default when both exist (either is acceptable; document the choice
   and the fallback command).
 - Screenshot retention/cleanup niceties; results file naming details.
+
+## Builder-check resolutions (2026-12-29)
+
+Independent builder-check raised four questions; disposition:
+
+1. *Supervision/recovery* — **settled by builder** (§4b): durable helper
+   state, idempotent re-apply on app view, interrupted→uncertain rule,
+   `caffeinate` while live. Partner need not watch the run; nearby
+   recommended for first runs only.
+2. *Batch cap semantics* — **settled by builder** (§4b): chunk, not ceiling;
+   60s inter-run cooldown (configurable, 0 disables); no daily ceiling v1.
+3. *Real media* — **partner answered**: mixed phone photos + videos →
+   folder mode is a first-class path, bridge cap retained for small media
+   only, HEIC conversion via `sips` (§3).
+4. *Group formats* — **partner answered**: all normal discussion groups she
+   can post in → uniform composer assumed; missing composer = per-group
+   failure, run continues (§4b).
 
 ## Rollout
 
