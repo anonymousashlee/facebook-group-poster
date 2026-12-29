@@ -105,6 +105,7 @@
     });
     if (name === 'groups' && typeof renderGroups === 'function') renderGroups();
     if (name === 'queue' && typeof renderQueue === 'function') renderQueue();
+    if (name === 'queue' && typeof checkSchedules === 'function') checkSchedules();
     if (name !== 'queue' && typeof stopAutoPoll === 'function') stopAutoPoll();
   }
   document.querySelectorAll('.tab-btn').forEach(function (btn) {
@@ -1551,6 +1552,7 @@
   var autoHealth = null;
   var autoResultsSynced = false;
   var autoRunActive = false;
+  var autoActiveScheduleId = null;
   var autoDryRun = true;
   var autoPollTimer = null;
   var autoLastHealthAt = 0;
@@ -1708,6 +1710,11 @@
       showToast(msg);
       return Promise.resolve(false);
     }
+    return postAutoRound(round, null);
+  }
+
+  function postAutoRound(round, opts) {
+    var scheduleId = (opts && opts.scheduleId) || null;
     if (btnAutoSendEl) btnAutoSendEl.disabled = true;
     setAutoStatus('Auto-poster: sending round…');
     var mediaPayload = [];
@@ -1728,6 +1735,7 @@
     }).then(function (r) {
       if (r.status === 202) {
         autoRunActive = true;
+        autoActiveScheduleId = scheduleId;
         updateAutoButtons();
         setAutoStatus('Auto-poster: run started…');
         startAutoPoll();
@@ -1804,7 +1812,12 @@
         else heading = autoDryRun ? 'Test run finished — nothing was posted. ' : 'Auto-post finished. ';
         setAutoStatus(heading + counts);
         showToast(heading + counts);
-        return refreshAutoBridge(true);
+        var schId = autoActiveScheduleId;
+        autoActiveScheduleId = null;
+        if (schId && typeof settleScheduleRun === 'function') settleScheduleRun(schId, st, results);
+        var refreshed = refreshAutoBridge(true);
+        if (schId && typeof checkSchedules === 'function') checkSchedules();
+        return refreshed;
       });
     }).catch(function () { /* keep polling; next tick retries */ });
   }
@@ -2031,7 +2044,136 @@
     }
   });
 
+  // --- Scheduled firing engine ---
+  // Heartbeat: written every tick while the tab is open. Classification
+  // (ruling 1) reads the PREVIOUS heartbeat before overwriting it, so a
+  // tab closed/asleep through a due time yields Overdue, never a late post.
+  var HEARTBEAT_KEY = 'fgp-schedule-heartbeat';
+
+  function readHeartbeat() {
+    try {
+      var v = parseInt(window.localStorage.getItem(HEARTBEAT_KEY) || '', 10);
+      return isFinite(v) ? v : null;
+    } catch (e) { return null; }
+  }
+
+  function writeHeartbeat() {
+    try { window.localStorage.setItem(HEARTBEAT_KEY, String(Date.now())); } catch (e) { /* storage blocked: classification falls back to overdue */ }
+  }
+
+  function settleScheduleRun(schId, st, results) {
+    var sch = findSchedule(schId);
+    if (!sch) return;
+    var remaining = U.scheduleRemainingGroups(sch, state.records);
+    var skippedCap = (results || []).some(function (x) { return x.outcome === 'skipped-cap'; });
+    if (st.state === 'done' && remaining.length === 0) {
+      sch.status = 'done';
+      sch.finishedAt = new Date().toISOString();
+      sch.nextChunkAt = null;
+    } else if (st.state === 'done' && skippedCap) {
+      sch.status = 'firing';
+      var live = !!(autoHealth && autoHealth.config && !autoHealth.config.dryRun);
+      var cd = live ? (autoHealth.config.cooldownSec || 0) : 0;
+      sch.nextChunkAt = new Date(Date.now() + cd * 1000).toISOString();
+      setScheduleStatus('Schedule chunk done — next chunk ' + (cd > 0 ? 'in ' + cd + 's' : 'next') + ' (' + remaining.length + ' groups left).');
+    } else if (st.state === 'done') {
+      sch.status = 'failed';
+      sch.failReason = 'some groups failed: ' + remaining.map(function (g) { return g.fbId; }).join(', ');
+      sch.nextChunkAt = null;
+    } else {
+      sch.status = 'failed';
+      sch.failReason = (st.state || 'error') + (st.message ? ': ' + st.message : '');
+      sch.nextChunkAt = null;
+    }
+    saveState();
+    renderSchedules();
+  }
+
+  function fireSchedule(sch) {
+    if (autoRunActive) return Promise.resolve(false);
+    var remaining = U.scheduleRemainingGroups(sch, state.records);
+    if (!remaining.length) {
+      sch.status = 'done';
+      sch.finishedAt = new Date().toISOString();
+      sch.nextChunkAt = null;
+      saveState();
+      renderSchedules();
+      return Promise.resolve(true);
+    }
+    var media = (sch.round && sch.round.media) || [];
+    var chain = Promise.resolve(null);
+    media.forEach(function (m) {
+      chain = chain.then(function (fail) {
+        if (fail) return fail;
+        return mediaGet(m.uid).then(function (blob) {
+          if (!blob) return m.name;
+          if (typeof m.size === 'number' && m.size > AUTO_MEDIA_MAX) return m.name;
+          return null;
+        });
+      });
+    });
+    return chain.then(function (fail) {
+      if (fail) {
+        sch.status = 'failed';
+        sch.failReason = 'media: ' + fail;
+        sch.nextChunkAt = null;
+        saveState();
+        renderSchedules();
+        setScheduleStatus('Schedule failed — media missing or over 25 MB: ' + fail + '. No groups were posted.');
+        return false;
+      }
+      return fetchAutoResults().then(function (synced) {
+        if (!synced) {
+          setScheduleStatus('Auto-poster not running — schedule waits for the helper (keep the helper terminal running).');
+          updateAutoButtons();
+          return false;
+        }
+        sch.status = 'firing';
+        sch.failReason = null;
+        saveState();
+        renderSchedules();
+        var roundLike = {
+          text: sch.round.text, link: sch.round.link, composed: sch.round.composed,
+          groups: remaining, media: media
+        };
+        return postAutoRound(roundLike, { scheduleId: sch.id }).then(function (started) {
+          if (!started) {
+            sch.status = 'scheduled';
+            saveState();
+            renderSchedules();
+          }
+          return started;
+        });
+      });
+    });
+  }
+
+  function checkSchedules() {
+    var prevHeartbeat = readHeartbeat();
+    var classified = U.applyHeartbeatRule(state.schedules || [], prevHeartbeat, Date.now());
+    if (classified.changed) {
+      state.schedules = classified.schedules;
+      saveState();
+      renderSchedules();
+    }
+    writeHeartbeat();
+    if (autoRunActive) return;
+    var now = Date.now();
+    var due = (state.schedules || []).filter(function (s) {
+      if (s.status === 'scheduled') return Date.parse(s.scheduledAt) <= now;
+      if (s.status === 'firing') return s.nextChunkAt && Date.parse(s.nextChunkAt) <= now;
+      return false;
+    }).sort(function (a, b) { return Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt); })[0];
+    if (due) fireSchedule(due);
+  }
+
+  setInterval(checkSchedules, 15000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) checkSchedules();
+  });
+
   renderFbWelcome();
 
   renderQueue();
+  if (typeof checkSchedules === 'function') checkSchedules();
 })();

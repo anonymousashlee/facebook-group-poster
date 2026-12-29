@@ -616,7 +616,7 @@ try {
       const path = u.split('17654')[1] || '';
       const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
       if (path.startsWith('/health')) return json({ ok:true, version:1, config:{delayMinSec:45,delayMaxSec:90,maxGroupsPerRun:5,cooldownSec:60,dryRun:true}, loggedIn:true, runActive:!!(window.__bridgeOpts && window.__bridgeOpts.healthRunActive), cooldownRemainingSec:0 });
-      if (path.startsWith('/round') && (opts.method || 'GET').toUpperCase() === 'POST') { window.__bridgeEvents.push('round'); window.__bridgePosts.push(JSON.parse(opts.body)); window.__bridgeResults = [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]; return json({ runId:'run-test' }, 202); }
+      if (path.startsWith('/round') && (opts.method || 'GET').toUpperCase() === 'POST') { window.__bridgeEvents.push('round'); window.__bridgePosts.push(JSON.parse(opts.body)); const seq = window.__bridgeOpts && window.__bridgeOpts.roundResultsList; window.__bridgeResults = seq ? (seq[Math.min(window.__bridgePosts.length - 1, seq.length - 1)] || []) : [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]; return json({ runId:'run-test' }, 202); }
       if (path.startsWith('/status')) { window.__bridgeStatusCalls++; const o = window.__bridgeOpts || {}; const done = window.__bridgeStatusCalls > 1; return json({ runId:'run-test', state: o.statusState ? o.statusState : (done ? 'done' : 'running'), currentIndex:1, currentFbId:'111', total:2, message:o.statusMessage || '' }); }
       if (path.startsWith('/results')) { window.__bridgeEvents.push('results'); return json({ runId:'run-test', results: window.__bridgeResults || [] }); }
       if (path.startsWith('/cancel')) return json({ ok:true });
@@ -725,6 +725,67 @@ try {
   await evaluate(`document.getElementById('btn-reset-round')?.click()`);
   await sleep(400);
   check('schedules: start-new-round cancels schedules and says so', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (!s.schedules || s.schedules.length === 0) && /schedule/i.test(window.__confirmMsg || ''); })()`), await evaluate(`window.__confirmMsg || ''`));
+
+  // Firing engine scenarios (stub bridge).
+  const mkSch = (id, groups, whenISO, media = []) => ({
+    id, createdAt: new Date().toISOString(), scheduledAt: whenISO, status: 'scheduled',
+    failReason: null, finishedAt: null, nextChunkAt: null,
+    round: { text: 'Hi', link: '', composed: 'Hi', groups, media },
+  });
+  const G1 = { uid: 'u1', fbId: '111', name: 'Alpha', url: 'https://www.facebook.com/groups/111/' };
+  const G2 = { uid: 'u2', fbId: '222', name: 'Beta', url: 'https://www.facebook.com/groups/222/' };
+  const seedAndArm = async (schedules, heartbeatMs, stubMode = 'online', stubOpts) => {
+    await seedAuto({ schedules });
+    await evaluate(`localStorage.setItem('fgp-schedule-heartbeat', String(${heartbeatMs}))`);
+    await reload();
+    await installBridgeStub(stubMode, null, stubOpts);
+    await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  };
+  const waitFor = async (expr, tries = 40) => {
+    let ok = false;
+    for (let i = 0; i < tries && !ok; i++) { ok = await evaluate(expr); if (!ok) await sleep(400); }
+    return ok;
+  };
+
+  // Due schedule fires and completes.
+  await seedAndArm([mkSch('sch-due', [G1, G2], new Date(Date.now() - 30000).toISOString())], Date.now());
+  const dueDone = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'done' && s.records.u1?.status === 'posted'; })()`);
+  check('schedules: due schedule fires, applies results, marks done', dueDone && await evaluate(`(window.__bridgePosts || []).length === 1 && window.__bridgePosts[0].groups.map(g => g.fbId).join(',') === '111,222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
+
+  // Overdue: heartbeat stopped long before due -> never auto-fires.
+  const odDue = Date.now() - 600000;
+  await seedAndArm([mkSch('sch-od', [G1, G2], new Date(odDue).toISOString())], odDue - 600000);
+  await sleep(1500);
+  check('schedules: closed-through-due becomes overdue, zero POSTs', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'overdue' && (window.__bridgePosts || []).length === 0; })()`));
+
+  // Chunk continuation after skipped-cap.
+  await seedAndArm([mkSch('sch-chunk', [G1, G2], new Date(Date.now() - 30000).toISOString())], Date.now(), 'online',
+    { roundResultsList: [[{ fbId: '111', outcome: 'posted', at: 't1' }, { fbId: '222', outcome: 'skipped-cap', at: 't1' }], [{ fbId: '222', outcome: 'posted', at: 't2' }]] });
+  const chunkMid = await waitFor(`(window.__bridgePosts || []).length === 1`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  const chunkDone = chunkMid && await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'done' && (window.__bridgePosts || []).length === 2; })()`);
+  check('schedules: skipped-cap chunk continues with remaining groups only', chunkDone && await evaluate(`window.__bridgePosts[1].groups.map(g => g.fbId).join(',') === '222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
+
+  // Two due schedules fire in scheduledAt order, sequentially.
+  await seedAndArm([
+    mkSch('sch-late', [G2], new Date(Date.now() - 10000).toISOString()),
+    mkSch('sch-early', [G1], new Date(Date.now() - 60000).toISOString()),
+  ], Date.now(), 'online',
+    { roundResultsList: [[{ fbId: '111', outcome: 'posted', at: 't1' }], [{ fbId: '222', outcome: 'posted', at: 't2' }]] });
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  const orderDone = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (window.__bridgePosts || []).length === 2 && s.schedules.every(x => x.status === 'done'); })()`, 60);
+  check('schedules: multiple due schedules fire in order, one at a time', orderDone && await evaluate(`window.__bridgePosts.map(p => p.groups.map(g => g.fbId).join(',')).join('|') === '111|222'`), await evaluate(`JSON.stringify((window.__bridgePosts || []).map(p => p.groups.map(g => g.fbId)))`));
+
+  // Helper offline at due time: stays scheduled, never fails.
+  await seedAndArm([mkSch('sch-off', [G1, G2], new Date(Date.now() - 30000).toISOString())], Date.now(), 'offline');
+  await sleep(1500);
+  check('schedules: helper offline at due time waits (stays scheduled)', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0]?.status === 'scheduled'`));
+
+  // Missing media blob: fails with filename, zero POSTs.
+  await seedAndArm([mkSch('sch-media', [G1], new Date(Date.now() - 30000).toISOString(),
+    [{ uid: 'mX9', name: 'gone.jpg', kind: 'image', mime: 'image/jpeg', size: 10 }])], Date.now());
+  const mediaFailed = await waitFor(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.schedules[0]?.status === 'failed'; })()`, 25);
+  check('schedules: missing media fails schedule with filename, no POST', mediaFailed && await evaluate(`(window.__bridgePosts || []).length === 0 && (JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0].failReason || '').includes('gone.jpg')`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
