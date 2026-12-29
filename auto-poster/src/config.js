@@ -1,0 +1,40 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+const DEFAULTS = {
+  port: 17654,
+  delayMinSec: 45,
+  delayMaxSec: 90,
+  maxGroupsPerRun: 5,
+  cooldownSec: 60,
+  dryRun: true,
+  mediaMaxBytes: 26214400,
+  profileDir: '.poster-profile',
+  resultsDir: 'results',
+};
+
+function intInRange(name, value, min, max) {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+
+export function loadConfig(overrides = {}) {
+  const cfg = { ...DEFAULTS, ...overrides };
+  cfg.port = intInRange('port', cfg.port, 1, 65535);
+  cfg.delayMinSec = intInRange('delayMinSec', cfg.delayMinSec, 0, 86400);
+  cfg.delayMaxSec = intInRange('delayMaxSec', cfg.delayMaxSec, 0, 86400);
+  if (cfg.delayMinSec > cfg.delayMaxSec) {
+    throw new Error('delayMinSec must be <= delayMaxSec');
+  }
+  cfg.maxGroupsPerRun = intInRange('maxGroupsPerRun', cfg.maxGroupsPerRun, 1, 100000);
+  cfg.cooldownSec = intInRange('cooldownSec', cfg.cooldownSec, 0, 86400);
+  cfg.mediaMaxBytes = intInRange('mediaMaxBytes', cfg.mediaMaxBytes, 1, 2147483647);
+  cfg.dryRun = cfg.dryRun === undefined ? true : Boolean(cfg.dryRun);
+  cfg.profileDir = resolve(ROOT, String(cfg.profileDir));
+  cfg.resultsDir = resolve(ROOT, String(cfg.resultsDir));
+  return cfg;
+}
