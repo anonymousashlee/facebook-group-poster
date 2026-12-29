@@ -143,6 +143,34 @@ first); groups with post approval hold submissions as pending; Facebook
 page changes can break the helper's composer steps until locators are
 updated. Full details: [`auto-poster/README.md`](auto-poster/README.md).
 
+### Scheduled posts (save now, publish later — from this tab)
+
+In the Queue tab under **Scheduled posts**: tick groups → compose
+post/link (+ media) → pick **Publish at** → **Save schedule**. Save as
+many as you like; each snapshots the current post, groups, and media
+references. At the chosen time the schedule fires **by itself** through
+the same helper send path above (same pacing, batch cap, cooldown, and
+dry-run test mode), sends chunk-by-chunk until every snapshotted group
+is done, and marks the queue results as usual. Rows offer **Post now**,
+**Edit time**, and **Cancel/Delete**; failed schedules (e.g. a media
+file deleted since saving) show the reason and can be retried with
+**Post now** once fixed.
+
+Honest limits of scheduling:
+
+- **Keep this tab open** (one tab only) with the helper running. The
+  schedule lives in this browser and fires from this tab.
+- If the tab was closed — or the Mac asleep — through the publish time,
+  the post does **not** fire late on its own: the row becomes
+  **Overdue** for you to Post now or retime. Delays while the tab stays
+  open (helper cooling down, a manual run in progress) still fire
+  automatically when free.
+- “Start new round” also removes all saved schedules (it says how many
+  in the confirmation), so a stale snapshot can never re-post later.
+- The helper's `dryRun` setting governs scheduled firings too: with
+  test mode on, a due schedule fills composers and screenshots them but
+  posts nothing, exactly like a manual test send.
+
 ## Important limits (by design)
 
 - **No password handling. Automated posting only via the opt-in desktop
@@ -313,3 +341,13 @@ automated here):
 - [ ] Recovery drill: close the app tab / restart the helper mid-run,
       reopen — marks reconcile with no duplicate posts; cancel drill
       stops after the current group.
+- [ ] Scheduled dry-run: save a schedule ~2 minutes out for 2 groups
+      (helper in test mode), leave the tab open — it fires untouched,
+      screenshots show the filled composer, nothing posts, row shows Done.
+- [ ] Scheduled live on 2 groups you manage: post appears (or sits in
+      pending approval) at the chosen time without touching anything.
+- [ ] Overdue drill: save a schedule, close the tab past its time,
+      reopen — row shows Overdue and nothing posted; Post now sends it.
+- [ ] Two schedules back-to-back fire in time order; deleting the saved
+      media before a due time fails that schedule with the filename and
+      posts nothing.

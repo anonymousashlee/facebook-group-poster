@@ -103,6 +103,10 @@ for phone clips), send from files on disk instead:
    CLI mode does not write back into the app — mark groups manually from
    its printed results.
 
+Scheduled posts are app-side (saved in the browser, fired by the open
+tab through this bridge) — the helper itself is unchanged and needs no
+schedule configuration.
+
 ## Results and screenshots
 
 - `results/results-<runId>.jsonl` — one JSON line per group outcome,
