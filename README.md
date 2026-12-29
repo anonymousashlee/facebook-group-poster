@@ -17,7 +17,11 @@ For the groups **you are a member of** (not just groups you admin).
    with their filenames underneath.
 2. **Groups** — Paste each Facebook group link (or its id), give it a
    name if you like, and tick the groups to include in this round.
-3. **Queue** — Tap **Copy & open group**. The post text (plus your
+   You can also tick/untick groups one by one in Compose and in the
+   Queue's "All groups in this round" list — it's the same selection
+   everywhere.
+3. **Queue** — Tap **Publish to this group** (or **Publish to selected
+   groups** in Compose). The post text (plus your
    link) goes to the clipboard and the group opens in Facebook.
    Paste it, attach the same photos/video, and post — each post
    appears only inside that group, not on your personal timeline
@@ -235,11 +239,11 @@ automated here):
       guidance instead of copying nothing.
 - [ ] Add groups via a full URL, a slug URL, a bare id, and a garbage
       string (the last should be rejected with a message).
-- [ ] Queue round: Copy only; Copy & open (in Facebook: paste, attach
+- [ ] Queue round: Copy only; Publish (in Facebook: paste, attach
       media, post, return); mark Posted / Pending / Skipped and watch
       progress update; reload mid-round and resume; Reset round;
       Delete saved photos/videos.
-- [ ] On iOS Safari: Copy & open opens the Facebook app; if a popup
+- [ ] On iOS Safari: Publish opens the Facebook app; if a popup
       is ever blocked, the "Open group in Facebook" button works.
 - [ ] Create your Meta app, add both redirect URIs above, paste the
       App ID, reload — it should still be there.
