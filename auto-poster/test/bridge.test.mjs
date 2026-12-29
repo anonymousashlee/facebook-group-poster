@@ -364,6 +364,11 @@ test('static app is served from the helper (same origin) and blocks traversal', 
   assert.equal(manifest.headers['content-type'], 'application/manifest+json; charset=utf-8');
   assert.match(manifest.body, /Facebook Group Poster/);
 
+  const terms = await handle('GET', '/terms.html', { origin: 'http://127.0.0.1:17654' });
+  assert.equal(terms.statusCode, 200);
+  assert.equal(terms.headers['content-type'], 'text/html; charset=utf-8');
+  assert.match(terms.body, /Terms of Service/);
+
   const icon = await handle('GET', '/icons/icon-192.png', { origin: 'http://127.0.0.1:17654' });
   assert.equal(icon.statusCode, 200);
   assert.equal(icon.headers['content-type'], 'image/png');

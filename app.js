@@ -1177,7 +1177,7 @@
           });
         }
         renderFbStatus();
-        showToast('Facebook login was not completed.');
+        showToast('Facebook login was not completed. If Facebook said “App not active”, complete/reactivate your Meta app (Settings → Basic, then Live) and add this page’s address to Valid OAuth Redirect URIs — see the setup steps below.');
         return null;
       }).catch(function (err) {
         fbConnecting = false;

@@ -32,6 +32,7 @@ const STATIC_FILES = new Map(Object.entries({
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
   '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],
+  '/terms.html': ['terms.html', 'text/html; charset=utf-8'],
   '/data-deletion.html': ['data-deletion.html', 'text/html; charset=utf-8'],
   '/icons/icon-180.png': ['icons/icon-180.png', 'image/png'],
   '/icons/icon-192.png': ['icons/icon-192.png', 'image/png'],

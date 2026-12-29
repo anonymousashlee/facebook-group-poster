@@ -60,7 +60,28 @@ password) and syncs groups via the Graph API into the same list:
    Redirect URIs** to exactly these, one per line:
    - `https://anonymousashlee.github.io/facebook-group-poster/`
    - `http://localhost:8000/`
-3. Paste the app's **App ID** into the card → Save App ID →
+   - `http://127.0.0.1:17654/` (the helper-served tab on this Mac)
+   - `http://localhost:17654/`
+3. **“App not active” fix:** a new Meta app starts in Development mode
+   with incomplete basic settings, and Facebook's login dialog refuses
+   it (“This app is not accessible right now… when the app is
+   reactivated”). Open your app at
+   [developers.facebook.com/apps](https://developers.facebook.com/apps)
+   → **Settings → Basic** and fill in: Display name (without
+   “Facebook”/“FB” in it, per Meta's guidelines), Contact email,
+   Privacy Policy URL
+   `https://anonymousashlee.github.io/facebook-group-poster/privacy.html`,
+   Terms of Service URL
+   `https://anonymousashlee.github.io/facebook-group-poster/terms.html`,
+   User Data Deletion URL
+   `https://anonymousashlee.github.io/facebook-group-poster/data-deletion.html`,
+   upload `icons/icon-1024.png` from this project as the App Icon,
+   Category, and App Purpose — then switch the app from
+   **Development to Live** (top of the dashboard). If you stay in
+   Development mode, saving the dashboard is enough only when you log
+   in with the same Facebook account listed under
+   **Roles → Administrators** for that app; other accounts are refused.
+4. Paste the app's **App ID** into the card → Save App ID →
    **Connect Facebook** → **Sync groups now** (or leave
    **Auto-sync** on: it syncs once when the page loads while connected).
 
@@ -219,12 +240,15 @@ Honest limits of scheduling:
   They do not sync between browsers or devices, and clearing browser
   data deletes them. Use **Delete saved photos/videos** in the Queue
   tab to remove the media copies when a round is done.
-- **Privacy / data deletion pages:** `privacy.html` and
-  `data-deletion.html` (linked in the app footer when deployed) —
-  the URLs to enter in the Meta app's Basic settings
-  (`https://anonymousashlee.github.io/facebook-group-poster/privacy.html`
+- **Privacy / terms / data deletion pages:** `privacy.html`,
+  `terms.html`, and `data-deletion.html` (linked in the app footer when
+  deployed) — the URLs to enter in the Meta app's Basic settings
+  (`https://anonymousashlee.github.io/facebook-group-poster/privacy.html`,
+  `https://anonymousashlee.github.io/facebook-group-poster/terms.html`,
   and `https://anonymousashlee.github.io/facebook-group-poster/data-deletion.html`),
-  with `icons/icon-1024.png` for the 1024×1024 app icon.
+  with `icons/icon-1024.png` for the 1024×1024 app icon. Meta requires
+  the Terms URL (with the other Basic fields) to switch an app to
+  Live; without it the login dialog reports the app as not active.
 
 ## Run it locally
 
@@ -330,8 +354,11 @@ automated here):
       Delete saved photos/videos.
 - [ ] On iOS Safari: Publish opens the Facebook app; if a popup
       is ever blocked, the "Open group in Facebook" button works.
-- [ ] Create your Meta app, add both redirect URIs above, paste the
-      App ID, reload — it should still be there.
+- [ ] Create your Meta app, add all redirect URIs above, complete
+      Settings → Basic (privacy/terms/data-deletion URLs + icon) and
+      switch it to Live — or stay in Development only as an app
+      Administrator — then paste the App ID, reload — it should
+      still be there.
 - [ ] Connect Facebook (grant on Facebook's dialog), tap Sync now
       and read the result line — including the "Facebook API
       returned 0 groups" case, where your existing groups below

@@ -95,7 +95,10 @@
         </ol>
         <p><code>https://anonymousashlee.github.io/facebook-group-poster/</code></p>
         <p><code>http://localhost:8000/</code></p>
+        <p><code>http://127.0.0.1:17654/</code></p>
+        <p><code>http://localhost:17654/</code></p>
         <ol start="3">
+          <li><strong>If Facebook says “App not active”:</strong> your Meta app is in Development mode or its basic settings are incomplete, so the login dialog refuses it. Open your app at <strong>developers.facebook.com/apps</strong> → <strong>Settings → Basic</strong> and fill in: Display name (without “Facebook”/“FB” in it), Contact email, Privacy Policy URL <code>https://anonymousashlee.github.io/facebook-group-poster/privacy.html</code>, Terms of Service URL <code>https://anonymousashlee.github.io/facebook-group-poster/terms.html</code>, User Data Deletion URL <code>https://anonymousashlee.github.io/facebook-group-poster/data-deletion.html</code>, upload <code>icons/icon-1024.png</code> from this project as the App Icon, Category, and App Purpose — then switch the app from <strong>Development to Live</strong> (top of the dashboard). Alternatively, stay in Development mode only if you log in with the same Facebook account listed under <strong>Roles → Administrators</strong> for the app.</li>
           <li>Copy the <strong>App ID</strong> from the app dashboard, paste it above, tap Save App ID, then Connect Facebook.</li>
         </ol>
         <p class="hint">The App ID is not a secret and is stored only in this browser. Never paste your App Secret anywhere — this app doesn't use one. Login happens in Facebook's own dialog; this app never sees your password.</p>
@@ -208,7 +211,7 @@
 </main>
 
 <footer class="app-footer">
-  <p><a href="privacy.html">Privacy Policy</a> · <a href="data-deletion.html">Data Deletion Instructions</a></p>
+  <p><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a> · <a href="data-deletion.html">Data Deletion Instructions</a></p>
 </footer>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
