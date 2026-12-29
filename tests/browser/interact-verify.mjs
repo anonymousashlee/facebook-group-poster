@@ -604,7 +604,9 @@ try {
     await evaluate(`localStorage.setItem('fgp-state-v1', JSON.stringify(Object.assign({ postText:'Hello', postLink:'', fbWelcomeDismissed:true, groups:[{uid:'u1',fbId:'111',name:'Alpha',enabled:true},{uid:'u2',fbId:'222',name:'Beta',enabled:true}], records:{}, media:[] }, ${JSON.stringify(extra || {})})))`);
     await reload();
   };
-  const installBridgeStub = async (mode, presetResults, stubOpts) => evaluate(`(() => {
+  let __persistScriptId = null;
+  const installBridgeStub = async (mode, presetResults, stubOpts, persist) => {
+    const src = `(() => {
     window.__bridgePosts = []; window.__bridgeStatusCalls = 0; window.__bridgeEvents = [];
     window.__bridgeResults = ${JSON.stringify(presetResults || null)};
     window.__bridgeOpts = ${JSON.stringify(stubOpts || null)};
@@ -623,7 +625,13 @@ try {
       return json({}, 404);
     };
     return true;
-  })()`);
+  })()`;
+    if (persist) {
+      const r = await send('Page.addScriptToEvaluateOnNewDocument', { source: src });
+      __persistScriptId = r.identifier;
+    }
+    return evaluate(src);
+  };
 
   await seedAuto();
   await installBridgeStub('offline');
@@ -844,7 +852,13 @@ try {
   await seedAuto({ postText: 'Hello simple' });
   await installBridgeStub('online');
   await sleep(1200);
-  check('simple: one-screen visible, manual/tabbed clutter hidden', (await vis('#btn-simple-post')) && (await vis('#post-text')) && (await vis('#schedule-list')) && !(await vis('.tab-bar')) && !(await vis('#btn-copy-open')) && !(await vis('#panel-groups')) && !(await vis('#fb-welcome')));
+  check('simple: one-screen visible, manual/tabbed clutter hidden', (await vis('#btn-simple-post')) && (await vis('#post-text')) && (await vis('#schedule-list')) && !(await vis('.tab-bar')) && !(await vis('#btn-copy-open')) && !(await vis('#panel-groups')) && !(await vis('#fb-welcome')) && !(await vis('#compose-send-link')) && (await vis('#compose-group-list')) && !(await vis('#queue-list')));
+  await installBridgeStub('online', null, null, true);
+  await reload();
+  await sleep(1800);
+  check('simple: helper status ready on load without tab click', await evaluate(`(document.getElementById('auto-status').textContent || '').includes('ready')`), await evaluate(`document.getElementById('auto-status').textContent`));
+  if (__persistScriptId) { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: __persistScriptId }); __persistScriptId = null; }
+  await installBridgeStub('online');
   await evaluate(`document.getElementById('btn-simple-post')?.click()`);
   const simplePosted = await waitFor(`(window.__bridgePosts || []).length === 1`);
   check('simple: big button Post-now sends via existing path', simplePosted);
@@ -861,10 +875,24 @@ try {
   await evaluate(`document.getElementById('btn-simple-sync')?.click()`);
   await sleep(400);
   const syncShown = await vis('#page-paste-box');
+  const syncBtnVisibleWhileShown = await vis('#btn-simple-sync');
   await evaluate(`document.getElementById('btn-simple-sync')?.click()`);
   await sleep(400);
   const syncHidden = !(await vis('#page-paste-box'));
-  check('simple: Sync toggle reveals then hides import panel', syncShown && syncHidden);
+  check('simple: Sync toggle reveals then hides import panel', syncShown && syncHidden && syncBtnVisibleWhileShown);
+
+  // Schedule-at with missing/past time via big button: no save, no POST.
+  await seedAuto({ postText: 'Hello simple' });
+  await installBridgeStub('online');
+  await sleep(1200);
+  await evaluate(`(() => { const el = document.querySelector('input[name="simple-when"][value="at"]'); if (el) el.checked = true; const w = document.getElementById('schedule-when'); if (w) w.value = ''; })()`);
+  await evaluate(`document.getElementById('btn-simple-post')?.click()`);
+  await sleep(400);
+  const noTimeOk = await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (s.schedules || []).length === 0 && (window.__bridgePosts || []).length === 0; })()`);
+  await setWhen(-10);
+  await evaluate(`document.getElementById('btn-simple-post')?.click()`);
+  await sleep(400);
+  check('simple: Schedule-at missing/past time neither saves nor posts', noTimeOk && await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (s.schedules || []).length === 0 && (window.__bridgePosts || []).length === 0; })()`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 

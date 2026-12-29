@@ -241,7 +241,10 @@ body.simple-ui #delay-hint,
 body.simple-ui #progress-bar,
 body.simple-ui #queue-heading,
 body.simple-ui #btn-auto-send,
-body.simple-ui #btn-schedule-save { display: none !important; }
+body.simple-ui #btn-schedule-save,
+body.simple-ui .compose-send,
+body.simple-ui #queue-list,
+body.simple-ui #panel-queue > h3:has(+ #queue-list) { display: none !important; }
 .simple-when { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
 .simple-post-btn { width: 100%; padding: 14px; font-size: 1.05rem; margin: 8px 0; }
 .schedule-list { list-style: none; margin: 8px 0; padding: 0; }

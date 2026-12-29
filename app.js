@@ -1604,7 +1604,7 @@
   function renderAutoStatus() {
     if (autoRunActive) return;
     if (!autoHealth) {
-      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
+      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README).');
     } else if (!autoHealth.config.dryRun && autoHealth.cooldownRemainingSec > 0) {
       setAutoStatus('Auto-poster ready — next live run in ' + autoHealth.cooldownRemainingSec + 's.');
     } else if (autoHealth.config.dryRun) {
@@ -1648,7 +1648,9 @@
 
   function refreshAutoBridge(force) {
     var panel = document.getElementById('panel-queue');
-    if (!force && panel && panel.hidden) return Promise.resolve();
+    // In simple mode the queue panel is visually stacked even while its
+    // `hidden` property is set — only skip the refresh off simple screen.
+    if (!force && panel && panel.hidden && !document.body.classList.contains('simple-ui')) return Promise.resolve();
     var now = Date.now();
     if (!force && now - autoLastHealthAt < 5000) {
       if (autoRunActive && !autoPollTimer) startAutoPoll();
@@ -1672,6 +1674,7 @@
     }).catch(function () {
       autoHealth = null;
       autoResultsSynced = false;
+      autoLastHealthAt = 0; // a failed fetch must not throttle the next retry
       renderAutoStatus();
     });
   }
@@ -1691,7 +1694,7 @@
       switchTab('compose');
       if (postTextEl) postTextEl.focus();
     } else {
-      showToast('No ticked, unmarked groups to send — tick groups in the Groups or Queue tab.');
+      showToast('No ticked, unmarked groups to send — tick groups in the list above.');
     }
   }
 
@@ -1701,7 +1704,7 @@
     return fetchAutoResults().then(function (synced) {
       if (!synced) {
         updateAutoButtons();
-        setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
+        setAutoStatus('Auto-poster not running — start the helper on this Mac (see README).');
         return false;
       }
       return doSendAutoRound();
@@ -1786,7 +1789,7 @@
     }).catch(function (e) {
       autoEngineBusy = false;
       updateAutoButtons();
-      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
+      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README).');
       return false;
     });
   }
@@ -1874,6 +1877,8 @@
   if (btnSimpleSyncEl) btnSimpleSyncEl.addEventListener('click', function () {
     var on = document.body.classList.toggle('show-sync');
     btnSimpleSyncEl.textContent = on ? 'Hide sync' : 'Sync groups';
+    // Returning goes through switchTab so render/refresh/poll resume.
+    if (!on && typeof switchTab === 'function') switchTab('queue');
   });
   if (btnAutoCancelEl) btnAutoCancelEl.addEventListener('click', function () {
     autoFetch('/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
