@@ -49,5 +49,6 @@ export function loadConfig(overrides = {}, opts = {}) {
   cfg.dryRun = cfg.dryRun === undefined ? true : Boolean(cfg.dryRun);
   cfg.profileDir = resolve(ROOT, String(cfg.profileDir));
   cfg.resultsDir = resolve(ROOT, String(cfg.resultsDir));
+  cfg.shotDir = cfg.shotDir ? resolve(ROOT, String(cfg.shotDir)) : join(cfg.resultsDir, 'shots');
   return cfg;
 }

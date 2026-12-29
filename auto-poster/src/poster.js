@@ -1,13 +1,19 @@
 import { chromium } from 'playwright';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isLoginPage, isLoggedInPage, waitForLogin } from './login.js';
 
 const CHECKPOINT_RES = [
   /enter the code/i,
+  /enter (the )?security code/i,
+  /security code/i,
+  /captcha/i,
   /security checkpoint/i,
   /confirm your identity/i,
   /verify your identity/i,
+  /confirm your phone/i,
+  /verify (your )?(phone number|identity)/i,
+  /we (sent|texted) you a code/i,
   /we need to confirm/i,
   /unusual activity/i,
   /suspicious activity/i,
@@ -20,6 +26,24 @@ const RATE_LIMIT_RES = [
 const PENDING_RES = [/pending approval/i, /waiting for admin approval/i, /post pending/i];
 
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// Upload wait scaled to media size (~256 KiB/s assumed uplink), floored at
+// the configured base upload timeout and capped (default 10 min).
+export function scaledUploadMs(config = {}, round = {}) {
+  const base = timeouts(config).uploadMs;
+  let total = 0;
+  if (Array.isArray(round.media)) {
+    for (const m of round.media) if (m && Number.isFinite(m.size)) total += m.size;
+  }
+  if (!total && Array.isArray(config.mediaPaths)) {
+    for (const p of config.mediaPaths) {
+      try { total += statSync(p).size; } catch { /* ignore */ }
+    }
+  }
+  const cap = config.uploadMaxMs || (config.timeouts && config.timeouts.uploadMaxMs) || 600000;
+  const est = total > 0 ? Math.ceil(total / (256 * 1024)) * 1000 : 0;
+  return Math.min(cap, Math.max(base, est));
+}
 
 function timeouts(config) {
   return {
@@ -153,6 +177,7 @@ export async function postToGroupOnPage(page, group, round, config = {}) {
     return fail('media');
   }
 
+  if (await isLoginPage(page)) return fail('login-required');
   const prePostText = await bodyText(page);
   if (CHECKPOINT_RES.some((re) => re.test(prePostText))) return fail('checkpoint');
 
@@ -168,7 +193,7 @@ export async function postToGroupOnPage(page, group, round, config = {}) {
 
   const postBtn = await findVisible(page, postButtonCandidates(page), t.actionMs);
   if (!postBtn) return fail('composer-not-found');
-  const enabled = await waitEnabled(postBtn, mediaPaths.length ? t.uploadMs : t.actionMs);
+  const enabled = await waitEnabled(postBtn, mediaPaths.length ? scaledUploadMs(config, round) : t.actionMs);
   if (!enabled) return fail(mediaPaths.length ? 'media' : 'timeout');
 
   try {

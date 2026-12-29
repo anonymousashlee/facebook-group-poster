@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { validateRound } from './bridge.js';
 import { loadConfig } from './config.js';
+import { startKeepAwake } from './keepawake.js';
 import { resolveMedia } from './media.js';
 import { runRound } from './runner.js';
 import { createResultStore } from './store.js';
@@ -38,16 +39,6 @@ export function parseCliArgs(argv = []) {
   };
 }
 
-function startKeepAwake() {
-  try {
-    const child = spawn('caffeinate', ['-i'], { stdio: 'ignore' });
-    child.on('error', () => {});
-    return child;
-  } catch {
-    return null;
-  }
-}
-
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const args = parseCliArgs(argv);
   const round = JSON.parse(readFileSync(args.roundPath, 'utf8'));
@@ -56,6 +47,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (args.delayMinSec !== undefined) overrides.delayMinSec = args.delayMinSec;
   if (args.delayMaxSec !== undefined) overrides.delayMaxSec = args.delayMaxSec;
   const config = loadConfig(overrides);
+  // Validate before launching any browser or resolving media.
+  const reasons = validateRound(round, config);
+  if (reasons.length) throw new Error(`invalid round: ${reasons.join(', ')}`);
   const store = deps.store || createResultStore(config.resultsDir);
 
   const media = await resolveMedia(round, {
@@ -66,12 +60,24 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   const keepAwake = args.dryRun ? null : startKeepAwake();
   try {
-    const sessionFactory = deps.sessionFactory || (async () => {
+    const baseFactory = deps.sessionFactory || (async () => {
       const { createPosterSession } = await import('./poster.js');
-      const session = await createPosterSession({ profileDir: config.profileDir });
-      await session.ensureLoggedIn();
-      return session;
+      return createPosterSession({ profileDir: config.profileDir });
     });
+    // Honor ensureLoggedIn===false for every factory: a session that ends
+    // the login wait logged-out must never visit a group.
+    const sessionFactory = async () => {
+      const session = await baseFactory();
+      if (session && typeof session.ensureLoggedIn === 'function') {
+        const loggedIn = await session.ensureLoggedIn();
+        if (loggedIn === false) {
+          const e = new Error('login-required: not logged in to Facebook in the helper browser');
+          e.code = 'login-required';
+          throw e;
+        }
+      }
+      return session;
+    };
     const out = await runRound(round, config, {
       store,
       sessionFactory,

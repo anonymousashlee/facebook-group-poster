@@ -12,7 +12,6 @@ export async function isLoggedInPage(page) {
   if (await isLoginPage(page)) return false;
   const candidates = [
     page.locator('a[href*="/groups/joins"]').first(),
-    page.getByRole('navigation'),
     page.locator('#pagelet_comet_left_nav').first(),
   ];
   for (const loc of candidates) {

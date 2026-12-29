@@ -83,6 +83,36 @@ test('HEIC conversion runs via injected converter; failure keeps original', asyn
   assert.deepEqual(r2.paths, [join(mediaDir, 'p.heic')]);
 });
 
+test('folder mode never resolves outside --media-dir (../ traversal)', async (t) => {
+  const dir = tmp(t);
+  const mediaDir = join(dir, 'media');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(mediaDir);
+  writeFileSync(join(dir, 'secret.jpg'), 'secret');
+  await assert.rejects(
+    resolveMedia(ROUND([{ name: '../secret.jpg' }]), { mediaDir, tmpDir: join(dir, 'tmp') }),
+    (e) => e.code === 'media-missing'
+  );
+});
+
+test('real sips conversion smoke (skip-guarded)', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  try { execFileSync('sips', ['--version'], { stdio: 'ignore' }); } catch { t.skip('sips unavailable'); return; }
+  const dir = tmp(t);
+  const mediaDir = join(dir, 'media');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(mediaDir);
+  // 1x1 PNG bytes named .heic: sips sniffs content and converts to JPEG.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+  writeFileSync(join(mediaDir, 'p.heic'), png);
+  const r = await resolveMedia(ROUND([{ name: 'p.heic' }]), { mediaDir, tmpDir: join(dir, 'tmp') });
+  assert.match(r.paths[0], /\.jpg$/);
+  const out = readFileSync(r.paths[0]);
+  assert.equal(out[0], 0xff);
+  assert.equal(out[1], 0xd8);
+  await r.cleanup();
+});
+
 test('parseCliArgs defaults to dry-run, --live flips, rejects unknown-ish usage', () => {
   const a = parseCliArgs(['--round', 'r.json']);
   assert.equal(a.roundPath, 'r.json');

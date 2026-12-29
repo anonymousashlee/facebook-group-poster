@@ -86,6 +86,25 @@ test('store marks started before the visit outcome', async (t) => {
   assert.deepEqual(events, ['start:111', 'visit:111', 'result:111:posted']);
 });
 
+test('sessionFactory failure does not clobber the previous run state', async (t) => {
+  const { store, config, deps } = setup(t, {});
+  store.beginRun('old-run', {});
+  store.markStarted('old-run', '999');
+  deps.sessionFactory = async () => { throw new Error('browser launch failed'); };
+  const out = await runRound(ROUND(['111']), config, deps);
+  assert.equal(out.state, 'error');
+  const last = store.loadLastRun();
+  assert.equal(last.runId, 'old-run');
+  assert.deepEqual(last.started, ['999']);
+});
+
+test('loadConfig defaults shotDir under resultsDir', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fgp-config-shot-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const c = loadConfig({ resultsDir: join(dir, 'results') }, { configPath: join(dir, 'absent.json') });
+  assert.equal(c.shotDir, join(dir, 'results', 'shots'));
+});
+
 test('loadConfig reads config.json when present (below explicit overrides)', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'fgp-config-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

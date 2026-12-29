@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, existsSync, readdirSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { postToGroupOnPage } from '../src/poster.js';
+import { postToGroupOnPage, scaledUploadMs } from '../src/poster.js';
 
 // Synthetic minimal group-composer fixture (not Facebook markup):
 // "Write something..." opener -> contenteditable editor -> Photo/video ->
@@ -14,6 +14,8 @@ import { postToGroupOnPage } from '../src/poster.js';
 function fixtureHtml(variant = 'normal') {
   return `<!doctype html><html><body>
   ${variant === 'checkpoint' ? '<div>Enter the code we sent you to confirm your identity</div>' : ''}
+  ${variant === 'checkpoint-late' ? '<div id="lateBanner" hidden></div>' : ''}
+  ${variant === 'login-late' ? '<input id="latePw" type="password" hidden>' : ''}
   <button id="opener">Write something...</button>
   <div id="dialog" hidden>
     <div id="editor" contenteditable="true" role="textbox" aria-label="Write something..."></div>
@@ -35,6 +37,17 @@ function fixtureHtml(variant = 'normal') {
       document.getElementById('dialog').hidden = false;
     });
     editor.addEventListener('input', refresh);
+    if (${JSON.stringify(variant)} === 'checkpoint-late') {
+      editor.addEventListener('input', function () {
+        var b = document.getElementById('lateBanner');
+        b.hidden = false; b.textContent = 'Enter the security code we sent you';
+      });
+    }
+    if (${JSON.stringify(variant)} === 'login-late') {
+      editor.addEventListener('input', function () {
+        document.getElementById('latePw').hidden = false;
+      });
+    }
     document.getElementById('photoBtn').addEventListener('click', function () {
       document.getElementById('fileInput').click();
     });
@@ -137,6 +150,32 @@ test('rate-limit text after Post classifies failed/rate-limited', async () => {
   assert.equal(out.outcome, 'failed');
   assert.equal(out.reason, 'rate-limited');
   await page.close();
+});
+
+test('late checkpoint after fill: failed/checkpoint, Post never clicked', async () => {
+  const page = await freshPage(fixtureHtml('checkpoint-late'));
+  const out = await postToGroupOnPage(page, GROUP, { composed: 'Hi' }, CFG());
+  assert.equal(out.outcome, 'failed');
+  assert.equal(out.reason, 'checkpoint');
+  assert.equal(await page.evaluate(() => window.__postClicks), 0);
+  await page.close();
+});
+
+test('late login wall after fill: failed/login-required, Post never clicked', async () => {
+  const page = await freshPage(fixtureHtml('login-late'));
+  const out = await postToGroupOnPage(page, GROUP, { composed: 'Hi' }, CFG());
+  assert.equal(out.outcome, 'failed');
+  assert.equal(out.reason, 'login-required');
+  assert.equal(await page.evaluate(() => window.__postClicks), 0);
+  await page.close();
+});
+
+test('scaledUploadMs: 60s floor, size-scaled above it, capped', () => {
+  assert.equal(scaledUploadMs({}, { media: [] }), 60000);
+  const big = scaledUploadMs({}, { media: [{ size: 100 * 1024 * 1024 }] });
+  assert.ok(big > 60000 && big <= 600000, '100MB scales above floor, within cap: ' + big);
+  assert.equal(scaledUploadMs({ uploadMaxMs: 90000 }, { media: [{ size: 100 * 1024 * 1024 }] }), 90000);
+  assert.equal(scaledUploadMs({ timeouts: { uploadMs: 5000 } }, { media: [] }), 5000, 'configured base respected');
 });
 
 test('no composer on page: failed/composer-not-found', async () => {

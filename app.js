@@ -1544,6 +1544,7 @@
   var btnAutoCancelEl = document.getElementById('btn-auto-cancel');
   var btnAutoExportEl = document.getElementById('btn-auto-export');
   var autoHealth = null;
+  var autoResultsSynced = false;
   var autoRunActive = false;
   var autoDryRun = true;
   var autoPollTimer = null;
@@ -1559,10 +1560,12 @@
     Object.keys(src).forEach(function (k) { o[k] = src[k]; });
     var ctrl = null;
     var timer = null;
+    var timeoutMs = typeof src.timeoutMs === 'number' ? src.timeoutMs : 2500;
+    delete o.timeoutMs;
     if (typeof AbortController !== 'undefined') {
       ctrl = new AbortController();
       o.signal = ctrl.signal;
-      timer = setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, 2500);
+      timer = setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, timeoutMs);
     }
     return fetch(AUTO_BRIDGE_URL + path, o).then(function (r) {
       if (timer) clearTimeout(timer);
@@ -1576,7 +1579,7 @@
   function updateAutoButtons() {
     if (btnAutoSendEl) {
       var cooling = !!(autoHealth && autoHealth.config && !autoHealth.config.dryRun && autoHealth.cooldownRemainingSec > 0);
-      btnAutoSendEl.disabled = !autoHealth || autoRunActive || cooling;
+      btnAutoSendEl.disabled = !autoHealth || !autoResultsSynced || autoRunActive || cooling;
     }
     if (btnAutoCancelEl) btnAutoCancelEl.hidden = !autoRunActive;
   }
@@ -1610,8 +1613,20 @@
     return autoFetch('/results').then(function (r) {
       return r.ok ? r.json() : null;
     }).then(function (body) {
-      if (body && Array.isArray(body.results)) applyAutoResultsToState(body.results);
-    }).catch(function () { /* helper unreachable: manual flow unaffected */ });
+      if (body && Array.isArray(body.results)) {
+        applyAutoResultsToState(body.results);
+        autoResultsSynced = true;
+        updateAutoButtons();
+        return true;
+      }
+      autoResultsSynced = false;
+      updateAutoButtons();
+      return false;
+    }).catch(function () {
+      autoResultsSynced = false;
+      updateAutoButtons();
+      return false; /* helper unreachable: manual flow unaffected */
+    });
   }
 
   function refreshAutoBridge(force) {
@@ -1629,11 +1644,16 @@
     }).then(function (h) {
       autoHealth = h;
       autoDryRun = !!(h.config && h.config.dryRun);
+      // Adopt a run the helper says is active (e.g. tab reopened mid-run):
+      // sync the local flag so Cancel shows and polling resumes.
+      if (h.runActive) autoRunActive = true;
+      updateAutoButtons();
       renderAutoStatus();
       if (autoRunActive && !autoPollTimer) startAutoPoll();
       return fetchAutoResults();
     }).catch(function () {
       autoHealth = null;
+      autoResultsSynced = false;
       renderAutoStatus();
     });
   }
@@ -1658,6 +1678,19 @@
   }
 
   function sendAutoRound() {
+    // Reconcile helper results BEFORE building/sending a round: a group the
+    // helper already posted (or left uncertain) must never be re-sent.
+    return fetchAutoResults().then(function (synced) {
+      if (!synced) {
+        updateAutoButtons();
+        setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
+        return false;
+      }
+      return doSendAutoRound();
+    });
+  }
+
+  function doSendAutoRound() {
     var round = U.buildAutoRound(state);
     if (!round) {
       autoNoRoundGuidance();
@@ -1686,7 +1719,7 @@
     });
     return chain.then(function () {
       var payload = { version: 1, text: round.text, link: round.link, composed: round.composed, groups: round.groups, media: mediaPayload };
-      return autoFetch('/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      return autoFetch('/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), timeoutMs: 30000 });
     }).then(function (r) {
       if (r.status === 202) {
         autoRunActive = true;
@@ -1706,7 +1739,12 @@
       }
       if (r.status === 422) {
         return r.json().catch(function () { return {}; }).then(function (body) {
-          setAutoStatus('Auto-poster rejected the round: ' + ((body.reasons || []).join(', ') || 'invalid round'));
+          var reasons = body.reasons || [];
+          if (reasons.indexOf('media-too-large') !== -1) {
+            setAutoStatus('A selected photo/video is over 25 MB — use folder mode: tap Export round file, then run the helper with --media-dir (see README).');
+          } else {
+            setAutoStatus('Auto-poster rejected the round: ' + (reasons.join(', ') || 'invalid round'));
+          }
           return false;
         });
       }
@@ -1750,8 +1788,17 @@
         applyAutoResultsToState(results);
         var p = results.filter(function (x) { return x.outcome === 'posted'; }).length;
         var q = results.filter(function (x) { return x.outcome === 'pending' || x.outcome === 'uncertain'; }).length;
-        var f = results.filter(function (x) { return x.outcome === 'failed'; }).length;
-        showToast((autoDryRun ? 'Test run finished — nothing was posted. ' : 'Auto-post finished. ') + 'Auto-posted ' + p + ' · needs check ' + q + ' · failed ' + f);
+        var failedRows = results.filter(function (x) { return x.outcome === 'failed'; });
+        var f = failedRows.length;
+        var counts = 'Auto-posted ' + p + ' · needs check ' + q + ' · failed ' + f;
+        if (failedRows.length) counts += ' (' + failedRows.map(function (x) { return x.fbId + ' (' + (x.reason || 'failed') + ')'; }).join(', ') + ')';
+        var heading;
+        if (st.state === 'aborted') heading = 'Auto-poster stopped (' + (st.message || 'checkpoint') + '). ';
+        else if (st.state === 'cancelled') heading = 'Auto-poster cancelled. ';
+        else if (st.state === 'error') heading = 'Auto-poster error: ' + (st.message || 'unknown') + '. ';
+        else heading = autoDryRun ? 'Test run finished — nothing was posted. ' : 'Auto-post finished. ';
+        setAutoStatus(heading + counts);
+        showToast(heading + counts);
         return refreshAutoBridge(true);
       });
     }).catch(function () { /* keep polling; next tick retries */ });
@@ -1776,7 +1823,7 @@
 
   if (btnAutoSendEl) btnAutoSendEl.addEventListener('click', function () { sendAutoRound(); });
   if (btnAutoCancelEl) btnAutoCancelEl.addEventListener('click', function () {
-    autoFetch('/cancel', { method: 'POST' }).catch(function () {});
+    autoFetch('/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
     setAutoStatus('Auto-poster: stopping after the current group…');
   });
   if (btnAutoExportEl) btnAutoExportEl.addEventListener('click', exportAutoRound);

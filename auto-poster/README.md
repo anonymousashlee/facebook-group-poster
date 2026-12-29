@@ -97,8 +97,11 @@ for phone clips), send from files on disk instead:
 
    HEIC/HEIF photos are converted to JPEG automatically (macOS `sips`);
    MOV/MP4 pass through. One video per post (Facebook's rule). Originals
-   are never modified or deleted. CLI mode does not write back into the
-   app — mark groups manually from its printed results.
+   are never modified or deleted. If a listed file is missing from the
+   folder, the CLI stops **before posting anything** (deliberate
+   fail-fast — never a silent text-only send); fix the folder and re-run.
+   CLI mode does not write back into the app — mark groups manually from
+   its printed results.
 
 ## Results and screenshots
 
@@ -117,8 +120,9 @@ for phone clips), send from files on disk instead:
   continues with the next.
 - Oversize (>25 MiB) files block the app-button send with guidance to use
   folder mode — text is never silently sent alone.
-- Live runs keep the Mac awake via `caffeinate` (CLI mode). In bridge mode,
-  keep the lid open / disable sleep during a run.
+- Live runs keep the Mac awake via `caffeinate` automatically (both CLI
+  and bridge mode spawn it for the run's duration). Still don't close the
+  lid mid-run — lid-close sleeps the Mac regardless.
 
 ## Tests
 

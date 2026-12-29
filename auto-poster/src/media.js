@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -72,8 +72,11 @@ export async function resolveMedia(round, { mediaDir, bridgeMedia, maxBytes = In
   } else {
     if (!mediaDir) throw mediaError('media-missing', media.map((m) => m.name));
     const missing = [];
+    const dirAbs = resolve(mediaDir);
     const resolved = media.map((entry) => {
-      const p = join(mediaDir, entry.name);
+      // Containment: entry.name must stay inside --media-dir ('../' escapes count as missing).
+      const p = resolve(dirAbs, String(entry.name || ''));
+      if (p !== dirAbs && !p.startsWith(dirAbs + sep)) { missing.push(entry.name); return p; }
       if (!existsSync(p)) missing.push(entry.name);
       return p;
     });

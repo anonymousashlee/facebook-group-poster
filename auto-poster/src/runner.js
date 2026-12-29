@@ -7,7 +7,16 @@ export function randomDelaySec(config, random) {
 }
 
 export async function runRound(round, config, deps = {}) {
-  const sleep = deps.sleep || ((ms) => new Promise((res) => setTimeout(res, ms)));
+  const signalRef = deps.signal || { cancelled: false };
+  const defaultSleep = (ms) => new Promise((res) => {
+    const end = Date.now() + ms;
+    const tick = () => {
+      if (signalRef.cancelled || Date.now() >= end) res();
+      else setTimeout(tick, Math.min(100, end - Date.now()));
+    };
+    tick();
+  });
+  const sleep = deps.sleep || defaultSleep;
   const random = deps.random || Math.random;
   const nowIso = deps.nowIso || (() => new Date().toISOString());
   const signal = deps.signal || { cancelled: false };
@@ -24,14 +33,15 @@ export async function runRound(round, config, deps = {}) {
   let state = 'done';
   let message = '';
 
-  store.beginRun(runId, { groupCount: groups.length, dryRun: Boolean(config.dryRun) });
-
   let session;
   try {
     session = await deps.sessionFactory();
   } catch (e) {
+    // No beginRun yet: a browser-launch failure must not clobber the
+    // previous run's state (its interrupted groups still need serving).
     return { runId, results, state: 'error', message: String((e && e.message) || e) };
   }
+  store.beginRun(runId, { groupCount: groups.length, dryRun: Boolean(config.dryRun) });
 
   const record = (row) => {
     store.appendResult(runId, row);

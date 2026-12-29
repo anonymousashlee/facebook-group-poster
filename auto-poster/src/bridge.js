@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { loadConfig } from './config.js';
+import { startKeepAwake } from './keepawake.js';
 import { runRound } from './runner.js';
 
 const ALLOWED_ORIGINS = new Set([
@@ -27,7 +28,7 @@ function isValidBase64(s) {
   }
 }
 
-function validateRound(round, config) {
+export function validateRound(round, config) {
   const reasons = [];
   if (!isPlainObject(round)) return ['round-not-object'];
   if (round.version !== 1) reasons.push('version');
@@ -56,46 +57,68 @@ function validateRound(round, config) {
   return reasons;
 }
 
-export function createBridge({ config = loadConfig(), store, sessionFactory, runnerDeps = {}, prepareRound } = {}) {
+export function createBridge({ config = loadConfig(), store, sessionFactory, runnerDeps = {}, prepareRound, keepAwakeFactory } = {}) {
   if (!store) throw new Error('createBridge requires a store');
   let server = null;
   let active = null; // {runId, signal, promise}
-  let lastLiveEndAt = 0;
+  let lastLiveEndAt = store.getLastLiveEndAt ? (store.getLastLiveEndAt() || 0) : 0;
   let statusState = { runId: null, state: 'idle', currentIndex: 0, currentFbId: null, total: 0, message: '' };
+  const makeKeepAwake = keepAwakeFactory === undefined ? () => startKeepAwake() : keepAwakeFactory;
 
   const cooldownRemainingSec = () => {
     if (!config.cooldownSec || !lastLiveEndAt) return 0;
     return Math.max(0, Math.ceil((lastLiveEndAt + config.cooldownSec * 1000 - Date.now()) / 1000));
   };
 
+  function rememberLiveEnd(cfg) {
+    lastLiveEndAt = Date.now();
+    if (store.setLastLiveEndAt) {
+      try { store.setLastLiveEndAt(lastLiveEndAt); } catch { /* best effort */ }
+    }
+    void cfg;
+  }
+
   function defaultSessionFactory() {
     return {
       async create() {
         const { createPosterSession } = await import('./poster.js');
-        const session = await createPosterSession({ profileDir: config.profileDir });
-        await session.ensureLoggedIn();
-        return session;
+        return createPosterSession({ profileDir: config.profileDir });
       },
     };
   }
 
-  async function startRun(round) {
-    const runId = 'run-' + randomUUID();
+  // Reserve the active slot synchronously (no awaits), then prepare media,
+  // then launch the run without awaiting it. A second POST during
+  // preparation therefore sees `active` and gets 409.
+  async function startRunReserved(round, reserved) {
+    const { runId, signal } = reserved;
     const runConfig = { ...config };
+    statusState = { runId, state: 'running', currentIndex: 0, currentFbId: null, total: round.groups.length, message: '' };
     let cleanup = null;
     if (typeof prepareRound === 'function') {
       const prepared = await prepareRound(round, runConfig);
       if (prepared && prepared.mediaPaths) runConfig.mediaPaths = prepared.mediaPaths;
       if (prepared && typeof prepared.cleanup === 'function') cleanup = prepared.cleanup;
     }
-    const signal = { cancelled: false };
-    statusState = { runId, state: 'running', currentIndex: 0, currentFbId: null, total: round.groups.length, message: '' };
+    const keepAwake = runConfig.dryRun ? null : (makeKeepAwake ? makeKeepAwake() : null);
     const promise = runRound(round, runConfig, {
       ...runnerDeps,
       runId,
       store,
       signal,
-      sessionFactory: sessionFactory || (() => defaultSessionFactory().create()),
+      sessionFactory: async () => {
+        const factory = sessionFactory || (() => defaultSessionFactory().create());
+        const session = await factory();
+        if (session && typeof session.ensureLoggedIn === 'function') {
+          const loggedIn = await session.ensureLoggedIn();
+          if (loggedIn === false) {
+            const e = new Error('login-required: not logged in to Facebook in the helper browser');
+            e.code = 'login-required';
+            throw e;
+          }
+        }
+        return session;
+      },
       onProgress: (row) => {
         statusState.currentIndex = statusState.currentIndex + 1;
         statusState.currentFbId = row.fbId;
@@ -103,18 +126,19 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
       },
     }).then((out) => {
       statusState = { ...statusState, state: out.state, message: out.message || '' };
-      if (!runConfig.dryRun) lastLiveEndAt = Date.now();
+      if (!runConfig.dryRun) rememberLiveEnd(runConfig);
       return out;
     }).catch((e) => {
       statusState = { ...statusState, state: 'error', message: String((e && e.message) || e) };
-      if (!runConfig.dryRun) lastLiveEndAt = Date.now();
+      if (!runConfig.dryRun) rememberLiveEnd(runConfig);
       return null;
     }).finally(async () => {
-      active = null;
+      if (keepAwake) { try { keepAwake.kill(); } catch { /* best effort */ } }
+      if (active && active.runId === runId) active = null;
       if (cleanup) { try { await cleanup(); } catch { /* best effort */ } }
     });
-    active = { runId, signal, promise };
-    return runId;
+    reserved.promise = promise;
+    return runId; // do not return the promise: caller must not await the run
   }
 
   function sendJson(res, code, body) {
@@ -151,6 +175,15 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+      // Mutations from a disallowed browser origin are refused outright
+      // (simple cross-origin POSTs have no preflight to rely on).
+      // No-Origin local clients (curl, tests) keep working.
+      const isMutation = req.method === 'POST' && (url.pathname === '/round' || url.pathname === '/cancel');
+      if (isMutation && origin && !allowed) { sendJson(res, 403, { error: 'origin-not-allowed' }); return; }
+      if (isMutation) {
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        if (!ct.includes('application/json')) { sendJson(res, 415, { error: 'content-type-not-json' }); return; }
+      }
       if (req.method === 'GET' && url.pathname === '/health') {
         sendJson(res, 200, {
           ok: true,
@@ -168,7 +201,9 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
       }
       if (req.method === 'GET' && url.pathname === '/status') { sendJson(res, 200, statusState); return; }
       if (req.method === 'GET' && url.pathname === '/results') {
-        store.reconcileInterrupted();
+        // Never reconcile an active run: its in-flight group has no outcome
+        // yet, and a spurious uncertain row would shadow the real outcome.
+        if (!active) store.reconcileInterrupted();
         const last = store.loadLastRun();
         sendJson(res, 200, { runId: last ? last.runId : null, results: last ? last.results : [] });
         return;
@@ -208,10 +243,19 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
         if (!round.composed || !String(round.composed).trim()) {
           round.composed = [round.text, round.link].filter((x) => typeof x === 'string' && x.trim()).join('\n');
         }
-        let runId;
+        // Preserve the previous run's interrupted rows before a new run
+        // overwrites run-state (crash-after-Post evidence must survive).
+        if (!active) store.reconcileInterrupted();
+        // Reserve the slot synchronously — from here to `active =` there is
+        // no await, so a concurrent POST cannot slip between check and set.
+        const runId = 'run-' + randomUUID();
+        const signal = { cancelled: false };
+        const reserved = { runId, signal, promise: null };
+        active = reserved;
         try {
-          runId = await startRun(round);
+          await startRunReserved(round, reserved);
         } catch (e) {
+          if (active === reserved) active = null;
           if (e && (e.code === 'media-too-large' || e.code === 'media-missing')) {
             sendJson(res, 422, { error: 'validation', reasons: [e.code] });
             return;
@@ -238,7 +282,15 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
       return { port: server.address().port };
     },
     async close() {
-      if (active) active.signal.cancelled = true;
+      if (active) {
+        active.signal.cancelled = true;
+        if (active.promise) {
+          await Promise.race([
+            active.promise.catch(() => {}),
+            new Promise((res) => setTimeout(res, 15000)),
+          ]);
+        }
+      }
       if (server) {
         const s = server;
         await new Promise((res) => { s.close(res); if (typeof s.closeIdleConnections === 'function') s.closeIdleConnections(); });

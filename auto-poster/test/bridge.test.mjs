@@ -41,6 +41,7 @@ before(async () => {
   bridge = createBridge({
     config,
     store,
+    keepAwakeFactory: () => null,
     sessionFactory: async () => ({
       async postToGroup(group) {
         visited.push(group.fbId);
@@ -160,6 +161,101 @@ test('cooldown gate: live run then immediate live resend -> 409 cooldown; dry-ru
     await waitDone();
   } finally {
     config.dryRun = prev;
+  }
+});
+
+test('polling /results mid-run does not reconcile the in-flight group', async () => {
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  scripted = { '111': async () => { await gate; return { outcome: 'posted' }; } };
+  const r = await postRound(ROUND(['111']));
+  assert.equal(r.status, 202);
+  for (let i = 0; i < 100 && visited.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+  assert.deepEqual(visited, ['111']);
+  const mid = await (await fetch(base + '/results')).json();
+  assert.deepEqual(mid.results, [], 'no spurious uncertain row while group is in flight');
+  release();
+  await waitDone();
+  const fin = await (await fetch(base + '/results')).json();
+  assert.deepEqual(fin.results.map((x) => x.fbId + ':' + x.outcome), ['111:posted']);
+});
+
+test('mutations reject disallowed origins and non-JSON content types', async () => {
+  let r = await fetch(base + '/round', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify(ROUND(['111'])),
+  });
+  assert.equal(r.status, 403);
+  r = await fetch(base + '/round', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify(ROUND(['111'])),
+  });
+  assert.equal(r.status, 415);
+  r = await fetch(base + '/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: '{}',
+  });
+  assert.equal(r.status, 403);
+  r = await fetch(base + '/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(r.status, 200);
+});
+
+test('concurrent POST during delayed prepareRound -> second is 409; prepare failure releases slot (422)', async () => {
+  const dir2 = mkdtempSync(join(tmpdir(), 'fgp-bridge2-'));
+  const store2 = createResultStore(join(dir2, 'results'));
+  const cfg2 = loadConfig({ delayMinSec: 0, delayMaxSec: 0, cooldownSec: 0, resultsDir: join(dir2, 'results'), profileDir: join(dir2, 'profile') }, { configPath: join(dir2, 'none.json') });
+  const visited2 = [];
+  let prepareCalls = 0;
+  const bridge2 = createBridge({
+    config: cfg2,
+    store: store2,
+    keepAwakeFactory: () => null,
+    prepareRound: async () => {
+      prepareCalls += 1;
+      if (prepareCalls === 1) {
+        const e = new Error('media-too-large: big.mov'); e.code = 'media-too-large'; throw e;
+      }
+      await new Promise((res) => setTimeout(res, 300));
+      return { mediaPaths: [], cleanup: async () => {} };
+    },
+    sessionFactory: async () => ({
+      async postToGroup(group) { visited2.push(group.fbId); return { outcome: 'posted' }; },
+      async close() {},
+    }),
+    runnerDeps: { sleep: async () => {} },
+  });
+  const { port } = await bridge2.listen(0);
+  const base2 = `http://127.0.0.1:${port}`;
+  const post2 = (round) => fetch(base2 + '/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(round) });
+  try {
+    // Prepare failure: 422 and the slot is released for a retry.
+    let r = await post2(ROUND(['111']));
+    assert.equal(r.status, 422);
+    // Delayed prepare (300ms): second POST during preparation must 409.
+    const p1 = post2(ROUND(['111', '222']));
+    await new Promise((res) => setTimeout(res, 60));
+    const r2 = await post2(ROUND(['333']));
+    assert.equal(r2.status, 409, 'second POST during prepare is rejected');
+    const first = await p1;
+    assert.equal(first.status, 202);
+    for (let i = 0; i < 100; i++) {
+      const s = await (await fetch(base2 + '/status')).json();
+      if (s.state !== 'running') break;
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    assert.deepEqual(visited2, ['111', '222'], 'only the first round visited groups');
+    const results = await (await fetch(base2 + '/results')).json();
+    assert.deepEqual(results.results.map((x) => x.fbId), ['111', '222']);
+  } finally {
+    await bridge2.close();
+    rmSync(dir2, { recursive: true, force: true });
   }
 });
 

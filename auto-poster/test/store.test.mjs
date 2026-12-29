@@ -28,6 +28,24 @@ test('loadLastRun is null before any run', (t) => {
   assert.deepEqual(store.reconcileInterrupted(), []);
 });
 
+test('reconcileInterrupted skips dry-run runs (no Post was ever clicked)', (t) => {
+  const store = tmpStore(t);
+  store.beginRun('run-dry', { dryRun: true });
+  store.markStarted('run-dry', '111');
+  assert.deepEqual(store.reconcileInterrupted(), []);
+  assert.equal(store.loadLastRun().results.length, 0);
+});
+
+test('lastLiveEndAt persists across store instances (cooldown survives restart)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fgp-store-cd-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const a = createResultStore(dir);
+  assert.equal(a.getLastLiveEndAt(), 0);
+  a.setLastLiveEndAt(123456789);
+  const b = createResultStore(dir);
+  assert.equal(b.getLastLiveEndAt(), 123456789);
+});
+
 test('reconcileInterrupted reports started-without-result as uncertain/interrupted, excludes completed, idempotent', (t) => {
   const store = tmpStore(t);
   store.beginRun('run-2', {});

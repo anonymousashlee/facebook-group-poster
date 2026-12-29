@@ -604,9 +604,10 @@ try {
     await evaluate(`localStorage.setItem('fgp-state-v1', JSON.stringify(Object.assign({ postText:'Hello', postLink:'', fbWelcomeDismissed:true, groups:[{uid:'u1',fbId:'111',name:'Alpha',enabled:true},{uid:'u2',fbId:'222',name:'Beta',enabled:true}], records:{}, media:[] }, ${JSON.stringify(extra || {})})))`);
     await reload();
   };
-  const installBridgeStub = async (mode, presetResults) => evaluate(`(() => {
-    window.__bridgePosts = []; window.__bridgeStatusCalls = 0;
+  const installBridgeStub = async (mode, presetResults, stubOpts) => evaluate(`(() => {
+    window.__bridgePosts = []; window.__bridgeStatusCalls = 0; window.__bridgeEvents = [];
     window.__bridgeResults = ${JSON.stringify(presetResults || null)};
+    window.__bridgeOpts = ${JSON.stringify(stubOpts || null)};
     window.__origFetchAuto = window.fetch.bind(window);
     window.fetch = async (url, opts = {}) => {
       const u = String(url);
@@ -614,10 +615,10 @@ try {
       if ('${mode}' === 'offline') throw new TypeError('Failed to fetch');
       const path = u.split('17654')[1] || '';
       const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
-      if (path.startsWith('/health')) return json({ ok:true, version:1, config:{delayMinSec:45,delayMaxSec:90,maxGroupsPerRun:5,cooldownSec:60,dryRun:true}, loggedIn:true, runActive:false, cooldownRemainingSec:0 });
-      if (path.startsWith('/round') && (opts.method || 'GET').toUpperCase() === 'POST') { window.__bridgePosts.push(JSON.parse(opts.body)); window.__bridgeResults = [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]; return json({ runId:'run-test' }, 202); }
-      if (path.startsWith('/status')) { window.__bridgeStatusCalls++; const done = window.__bridgeStatusCalls > 1; return json({ runId:'run-test', state: done ? 'done' : 'running', currentIndex:1, currentFbId:'111', total:2, message:'' }); }
-      if (path.startsWith('/results')) return json({ runId:'run-test', results: window.__bridgeResults || [] });
+      if (path.startsWith('/health')) return json({ ok:true, version:1, config:{delayMinSec:45,delayMaxSec:90,maxGroupsPerRun:5,cooldownSec:60,dryRun:true}, loggedIn:true, runActive:!!(window.__bridgeOpts && window.__bridgeOpts.healthRunActive), cooldownRemainingSec:0 });
+      if (path.startsWith('/round') && (opts.method || 'GET').toUpperCase() === 'POST') { window.__bridgeEvents.push('round'); window.__bridgePosts.push(JSON.parse(opts.body)); window.__bridgeResults = [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]; return json({ runId:'run-test' }, 202); }
+      if (path.startsWith('/status')) { window.__bridgeStatusCalls++; const o = window.__bridgeOpts || {}; const done = window.__bridgeStatusCalls > 1; return json({ runId:'run-test', state: o.statusState ? o.statusState : (done ? 'done' : 'running'), currentIndex:1, currentFbId:'111', total:2, message:o.statusMessage || '' }); }
+      if (path.startsWith('/results')) { window.__bridgeEvents.push('results'); return json({ runId:'run-test', results: window.__bridgeResults || [] }); }
       if (path.startsWith('/cancel')) return json({ ok:true });
       return json({}, 404);
     };
@@ -662,6 +663,32 @@ try {
   await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
   await sleep(2500);
   check('auto-poster: results-on-open reconciliation applies without Send', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.records.u1?.status === 'posted' && window.__bridgePosts.length === 0; })()`));
+
+  // Results-before-round ordering: Send must fetch /results before POSTing /round.
+  await seedAuto();
+  await installBridgeStub('online');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1500);
+  await evaluate(`window.__bridgeEvents = []`);
+  await evaluate(`document.getElementById('btn-auto-send').click()`);
+  let roundPosted = false;
+  for (let i = 0; i < 30 && !roundPosted; i++) {
+    roundPosted = await evaluate(`(window.__bridgePosts || []).length === 1`);
+    if (!roundPosted) await sleep(300);
+  }
+  check('auto-poster: Send fetches results before posting the round', roundPosted && await evaluate(`(() => { const e = window.__bridgeEvents; return e[0] === 'results' && e.indexOf('round') > 0; })()`), await evaluate(`JSON.stringify(window.__bridgeEvents || [])`));
+
+  // Run-active adoption: health says a run is active (e.g. tab reopened mid-run)
+  // with a terminal aborted/checkpoint status — UI must adopt, poll, and say why it stopped.
+  await seedAuto();
+  await installBridgeStub('online', [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'failed',reason:'checkpoint',at:'t2'}], { healthRunActive: true, statusState: 'aborted', statusMessage: 'checkpoint' });
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  let adoptOk = false;
+  for (let i = 0; i < 40 && !adoptOk; i++) {
+    adoptOk = await evaluate(`document.getElementById('toast').textContent.includes('stopped (checkpoint)') && document.getElementById('toast').textContent.includes('222 (checkpoint)')`);
+    if (!adoptOk) await sleep(500);
+  }
+  check('auto-poster: reopened tab adopts active run and surfaces abort reason', adoptOk && await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records.u1?.status === 'posted'`), await evaluate(`document.getElementById('toast').textContent`));
 
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 

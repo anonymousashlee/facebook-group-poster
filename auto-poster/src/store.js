@@ -1,4 +1,7 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync,
+  openSync, readFileSync, renameSync, writeFileSync, writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 function sanitize(runId) {
@@ -8,7 +11,17 @@ function sanitize(runId) {
 export function createResultStore(resultsDir) {
   mkdirSync(resultsDir, { recursive: true });
   const statePath = join(resultsDir, 'run-state.json');
+  const cooldownPath = join(resultsDir, 'cooldown.json');
   const resultsPath = (runId) => join(resultsDir, `results-${sanitize(runId)}.jsonl`);
+
+  // Atomic write: temp file + fsync + rename, so a power loss cannot tear state.
+  function writeJsonAtomic(path, value) {
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+    const fd = openSync(tmp, 'r');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, path);
+  }
 
   function readState() {
     if (!existsSync(statePath)) return null;
@@ -22,7 +35,7 @@ export function createResultStore(resultsDir) {
 
   function writeState(state) {
     state.updatedAt = new Date().toISOString();
-    writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n');
+    writeJsonAtomic(statePath, state);
   }
 
   return {
@@ -37,7 +50,14 @@ export function createResultStore(resultsDir) {
       writeState(state);
     },
     appendResult(runId, result) {
-      appendFileSync(resultsPath(runId), JSON.stringify(result) + '\n');
+      const p = resultsPath(runId);
+      const fd = openSync(p, 'a');
+      try {
+        writeSync(fd, JSON.stringify(result) + '\n');
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
     },
     loadLastRun() {
       const state = readState();
@@ -50,17 +70,36 @@ export function createResultStore(resultsDir) {
           try { results.push(JSON.parse(line)); } catch { /* skip corrupt line */ }
         }
       }
-      return { runId: state.runId, started: Array.isArray(state.started) ? state.started : [], results };
+      return {
+        runId: state.runId,
+        meta: state.meta && typeof state.meta === 'object' ? state.meta : {},
+        started: Array.isArray(state.started) ? state.started : [],
+        results,
+      };
     },
     reconcileInterrupted() {
       const last = this.loadLastRun();
       if (!last) return [];
+      // A dry-run never clicks Post, so interrupted is certainly wrong there.
+      if (last.meta && last.meta.dryRun) return [];
       const done = new Set(last.results.map((r) => r.fbId));
       const rows = last.started
         .filter((fbId) => !done.has(fbId))
         .map((fbId) => ({ fbId, outcome: 'uncertain', reason: 'interrupted', at: new Date().toISOString() }));
       for (const row of rows) this.appendResult(last.runId, row);
       return rows;
+    },
+    getLastLiveEndAt() {
+      try {
+        if (!existsSync(cooldownPath)) return 0;
+        const parsed = JSON.parse(readFileSync(cooldownPath, 'utf8'));
+        return parsed && Number.isFinite(parsed.lastLiveEndAt) ? parsed.lastLiveEndAt : 0;
+      } catch {
+        return 0;
+      }
+    },
+    setLastLiveEndAt(ts) {
+      writeJsonAtomic(cooldownPath, { lastLiveEndAt: ts });
     },
   };
 }
