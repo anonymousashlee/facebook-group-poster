@@ -140,6 +140,24 @@
     if (document.visibilityState === 'hidden') flushPendingSave();
   });
 
+  var composeGroupsLinkEl = document.getElementById('compose-groups-link');
+  var composeSendLinkEl = document.getElementById('compose-send-link');
+
+  function renderComposeGroupsLink() {
+    var count = state.groups.filter(function (g) { return g.enabled; }).length;
+    if (composeGroupsLinkEl) {
+      composeGroupsLinkEl.textContent = '✓ ' + count + (count === 1 ? ' group' : ' groups') + ' selected — choose groups';
+    }
+    if (composeSendLinkEl) composeSendLinkEl.disabled = count === 0;
+  }
+
+  if (composeGroupsLinkEl) {
+    composeGroupsLinkEl.addEventListener('click', function () { switchTab('groups'); });
+  }
+  if (composeSendLinkEl) {
+    composeSendLinkEl.addEventListener('click', function () { switchTab('queue'); });
+  }
+
   if (postTextEl) {
     postTextEl.value = state.postText || '';
     postTextEl.addEventListener('input', function () {
@@ -332,6 +350,7 @@
 
       groupListEl.appendChild(row);
     });
+    renderComposeGroupsLink();
   }
 
   function addGroupFromInputs() {
@@ -528,6 +547,7 @@
         queueListEl.appendChild(row);
       });
     }
+    renderComposeGroupsLink();
   }
 
   function fallbackTextareaCopy(text) {

@@ -298,6 +298,18 @@ try {
   check('one-video hint shows as soon as a video is attached', await evaluate(`!document.getElementById('media-note').hidden`));
   check('video item shows filename caption', await evaluate(`document.querySelector('#media-list .media-name')?.textContent === 'clip.mp4'`), await evaluate(`document.querySelector('#media-list .media-item')?.textContent`));
 
+  await evaluate(`document.querySelector('[data-tab="compose"]').click()`);
+  await sleep(200);
+  check('compose: selected-groups link shows ticked count', await evaluate(`(document.getElementById('compose-groups-link')?.textContent || '').includes('1 group selected')`), await evaluate(`document.getElementById('compose-groups-link')?.textContent`));
+  check('compose: send link enabled with a group selected', await evaluate(`document.getElementById('compose-send-link')?.disabled === false`));
+  await evaluate(`document.getElementById('compose-send-link')?.click()`);
+  await sleep(200);
+  check('compose: send link opens queue', await evaluate(`!document.getElementById('panel-queue').hidden`));
+  await evaluate(`document.querySelector('[data-tab="compose"]').click()`);
+  await evaluate(`document.getElementById('compose-groups-link')?.click()`);
+  await sleep(200);
+  check('compose: groups link opens groups with checkmarks', await evaluate(`!document.getElementById('panel-groups').hidden && document.querySelectorAll('#group-list input[type=checkbox]:checked').length === 1`));
+
   // Facebook Login + sync with a fake SDK and stubbed Graph fetch
   await evaluate(`document.querySelector('[data-tab="groups"]').click()`);
   await sleep(200);
