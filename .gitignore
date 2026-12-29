@@ -1,4 +1,5 @@
 .superpowers/
 auto-poster/node_modules/
+auto-poster/config.json
 auto-poster/.poster-profile/
 auto-poster/results/

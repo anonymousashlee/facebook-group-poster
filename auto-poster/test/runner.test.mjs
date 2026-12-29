@@ -86,8 +86,26 @@ test('store marks started before the visit outcome', async (t) => {
   assert.deepEqual(events, ['start:111', 'visit:111', 'result:111:posted']);
 });
 
+test('loadConfig reads config.json when present (below explicit overrides)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fgp-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { writeFileSync } = await import('node:fs');
+  const p = join(dir, 'config.json');
+  writeFileSync(p, JSON.stringify({ dryRun: false, maxGroupsPerRun: 9, delayMinSec: 10 }));
+  const c = loadConfig({}, { configPath: p });
+  assert.equal(c.dryRun, false);
+  assert.equal(c.maxGroupsPerRun, 9);
+  assert.equal(c.delayMinSec, 10);
+  assert.equal(c.delayMaxSec, 90); // untouched default survives
+  const overridden = loadConfig({ maxGroupsPerRun: 3 }, { configPath: p });
+  assert.equal(overridden.maxGroupsPerRun, 3);
+  const isolatedDir = mkdtempSync(join(tmpdir(), 'fgp-config-iso-'));
+  t.after(() => rmSync(isolatedDir, { recursive: true, force: true }));
+  assert.equal(loadConfig({}, { configPath: join(isolatedDir, 'absent.json') }).dryRun, true);
+});
+
 test('loadConfig defaults and validation', () => {
-  const c = loadConfig();
+  const c = loadConfig({}, { configPath: join(tmpdir(), 'fgp-no-such-config.json') });
   assert.equal(c.port, 17654);
   assert.equal(c.delayMinSec, 45);
   assert.equal(c.delayMaxSec, 90);

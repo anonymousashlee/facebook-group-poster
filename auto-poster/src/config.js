@@ -1,4 +1,5 @@
-import { dirname, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,8 +23,20 @@ function intInRange(name, value, min, max) {
   return value;
 }
 
-export function loadConfig(overrides = {}) {
-  const cfg = { ...DEFAULTS, ...overrides };
+export function loadConfig(overrides = {}, opts = {}) {
+  const configPath = opts.configPath || join(ROOT, 'config.json');
+  let fileCfg = {};
+  if (existsSync(configPath)) {
+    try {
+      fileCfg = JSON.parse(readFileSync(configPath, 'utf8'));
+    } catch (e) {
+      throw new Error(`config.json is not valid JSON (${configPath}): ${e.message}`);
+    }
+    if (!fileCfg || typeof fileCfg !== 'object' || Array.isArray(fileCfg)) {
+      throw new Error(`config.json must contain a JSON object (${configPath})`);
+    }
+  }
+  const cfg = { ...DEFAULTS, ...fileCfg, ...overrides };
   cfg.port = intInRange('port', cfg.port, 1, 65535);
   cfg.delayMinSec = intInRange('delayMinSec', cfg.delayMinSec, 0, 86400);
   cfg.delayMaxSec = intInRange('delayMaxSec', cfg.delayMaxSec, 0, 86400);

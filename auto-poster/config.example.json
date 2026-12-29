@@ -1,0 +1,9 @@
+{
+  "port": 17654,
+  "delayMinSec": 45,
+  "delayMaxSec": 90,
+  "maxGroupsPerRun": 5,
+  "cooldownSec": 60,
+  "dryRun": true,
+  "mediaMaxBytes": 26214400
+}

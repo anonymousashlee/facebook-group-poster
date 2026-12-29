@@ -119,14 +119,41 @@ Groups page, the bookmarklet may need an update (paste/manual
 adding still work); test on desktop Chrome before relying on the
 iPhone path.
 
+## Auto-post to ticked groups (desktop helper, optional)
+
+On a desktop Mac, a local helper can post the composed round to **all
+ticked groups in one paced run** instead of one-by-one: tick groups →
+compose → Queue tab → **Send to auto-poster**. The helper
+(`auto-poster/`, see its README for setup, config, and folder mode for
+large phone videos) opens each group in its own logged-into-Chrome window,
+fills the post/link, attaches the same media, posts, waits a random
+45–90s (configurable), and records each outcome back into the queue
+(Posted / Pending approval / failed with reason). It ships in **test mode**
+(`dryRun: true` in `auto-poster/config.json`): sends fill composers and
+screenshot them but post nothing until you flip that off after checking
+dry-runs. Oversize (>25 MB) media blocks the button with folder-mode
+guidance — text is never sent alone by accident. If the helper is not
+running (or you're on iPhone/Safari), the button shows guidance and the
+manual flow below is unchanged; **Export round file** + the helper's CLI
+mode is the path for sending from a phone-composed round on the Mac.
+
+Honest limits: automation breaks Meta's rules and can get the account
+checkpointed/restricted (small batches, slow pace, groups you manage
+first); groups with post approval hold submissions as pending; Facebook
+page changes can break the helper's composer steps until locators are
+updated. Full details: [`auto-poster/README.md`](auto-poster/README.md).
+
 ## Important limits (by design)
 
-- **No password handling and no automated posting.** The optional
-  login above uses Facebook's own dialog — this app never sees or
-  stores your password. Facebook
-  does not allow member-only groups to be posted to silently by an
-  app, and accounts get flagged for mass automation. You always tap
-  Post yourself in Facebook; the app only sequences and tracks.
+- **No password handling. Automated posting only via the opt-in desktop
+  helper.** The optional login above uses Facebook's own dialog — this
+  app never sees or stores your password. Facebook does not allow
+  member-only groups to be posted to silently by an app, and accounts get
+  flagged for mass automation. In the manual flow you always tap Post
+  yourself in Facebook. The desktop helper (above) is the deliberate
+  exception: it automates that tap in your own browser session, breaks
+  Meta's automation rules, and carries account-restriction risk — it
+  ships in dry-run test mode and its README spells out the limits.
 - **Media is a reference, not an upload.** A browser app cannot put
   your photos/videos into Facebook's picker (and video does not paste
   reliably from a clipboard). The thumbnails in Compose show you in
@@ -202,6 +229,13 @@ node tests/browser/interact-verify.mjs
 node tests/browser/cdp-verify.mjs
 ```
 
+Helper logic (runner/store/bridge/media) is covered by its own suite —
+see `auto-poster/README.md`:
+
+```bash
+cd auto-poster && npm test
+```
+
 ## Verification checklist
 
 Automated/headless checks (run by the developer):
@@ -265,3 +299,17 @@ automated here):
       with any queue mark preserved.
 - [ ] Try the iPhone Safari bookmarklet path (or the paste
       fallback) and confirm the same merged result.
+- [ ] Auto-poster dry-run on 2 groups: helper screenshots show the filled
+      composer (text/link/media), nothing is posted, app says “test run”.
+- [ ] Auto-poster live on 2 groups you manage: posts appear (or sit in
+      pending approval), app marks match reality.
+- [ ] Auto-poster photo post and link-only post (2 groups each).
+- [ ] Mixed media via folder mode: one HEIC photo and one >25 MB phone
+      video; confirm conversion/upload, and that the app button blocks
+      oversize with folder guidance instead of sending text alone.
+- [ ] Batch cap + cooldown: a capped run sends the first chunk only,
+      an immediate live resend is blocked by the cooldown, then the
+      next chunk sends after it expires.
+- [ ] Recovery drill: close the app tab / restart the helper mid-run,
+      reopen — marks reconcile with no duplicate posts; cancel drill
+      stops after the current group.
