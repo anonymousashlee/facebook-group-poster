@@ -155,6 +155,16 @@
 
     <p id="queue-timeline-note" class="hint">Posts appear only inside each group — not on your timeline. In Facebook's composer, post to the group and don't share it to your profile.</p>
 
+    <div class="auto-panel">
+      <p id="auto-status" class="hint fb-result" aria-live="polite">Auto-poster: checking…</p>
+      <div class="queue-actions">
+        <button type="button" id="btn-auto-send" class="btn btn-primary" disabled>Send to auto-poster →</button>
+        <button type="button" id="btn-auto-cancel" class="btn btn-secondary" hidden>Stop run</button>
+        <button type="button" id="btn-auto-export" class="btn btn-secondary">Export round file</button>
+      </div>
+      <p class="hint">Desktop helper only: it can post to every ticked group in one paced run from its own Chrome window. If it is not running, post manually below.</p>
+    </div>
+
     <div class="status-actions" aria-label="Mark this group">
       <button type="button" id="btn-posted" class="btn btn-posted">✓ Posted</button>
       <button type="button" id="btn-pending" class="btn btn-pending">Pending approval</button>

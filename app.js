@@ -105,6 +105,7 @@
     });
     if (name === 'groups' && typeof renderGroups === 'function') renderGroups();
     if (name === 'queue' && typeof renderQueue === 'function') renderQueue();
+    if (name !== 'queue' && typeof stopAutoPoll === 'function') stopAutoPoll();
   }
   document.querySelectorAll('.tab-btn').forEach(function (btn) {
     btn.addEventListener('click', function () { switchTab(btn.getAttribute('data-tab')); });
@@ -605,6 +606,7 @@
       });
     }
     renderComposeGroupsLink();
+    if (typeof refreshAutoBridge === 'function') refreshAutoBridge(false);
   }
 
   function fallbackTextareaCopy(text) {
@@ -1533,6 +1535,251 @@
       startFacebookConnect();
     });
   }
+
+  /* ---- Auto-poster bridge (desktop helper) ---- */
+  var AUTO_BRIDGE_URL = 'http://127.0.0.1:17654';
+  var AUTO_MEDIA_MAX = 26214400;
+  var autoStatusEl = document.getElementById('auto-status');
+  var btnAutoSendEl = document.getElementById('btn-auto-send');
+  var btnAutoCancelEl = document.getElementById('btn-auto-cancel');
+  var btnAutoExportEl = document.getElementById('btn-auto-export');
+  var autoHealth = null;
+  var autoRunActive = false;
+  var autoDryRun = true;
+  var autoPollTimer = null;
+  var autoLastHealthAt = 0;
+
+  function setAutoStatus(text) {
+    if (autoStatusEl) autoStatusEl.textContent = text;
+  }
+
+  function autoFetch(path, opts) {
+    var o = {};
+    var src = opts || {};
+    Object.keys(src).forEach(function (k) { o[k] = src[k]; });
+    var ctrl = null;
+    var timer = null;
+    if (typeof AbortController !== 'undefined') {
+      ctrl = new AbortController();
+      o.signal = ctrl.signal;
+      timer = setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, 2500);
+    }
+    return fetch(AUTO_BRIDGE_URL + path, o).then(function (r) {
+      if (timer) clearTimeout(timer);
+      return r;
+    }, function (e) {
+      if (timer) clearTimeout(timer);
+      throw e;
+    });
+  }
+
+  function updateAutoButtons() {
+    if (btnAutoSendEl) {
+      var cooling = !!(autoHealth && autoHealth.config && !autoHealth.config.dryRun && autoHealth.cooldownRemainingSec > 0);
+      btnAutoSendEl.disabled = !autoHealth || autoRunActive || cooling;
+    }
+    if (btnAutoCancelEl) btnAutoCancelEl.hidden = !autoRunActive;
+  }
+
+  function renderAutoStatus() {
+    if (autoRunActive) return;
+    if (!autoHealth) {
+      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
+    } else if (!autoHealth.config.dryRun && autoHealth.cooldownRemainingSec > 0) {
+      setAutoStatus('Auto-poster ready — next live run in ' + autoHealth.cooldownRemainingSec + 's.');
+    } else if (autoHealth.config.dryRun) {
+      setAutoStatus('Auto-poster ready (test run — nothing will be posted). Posts to ticked groups with ' + autoHealth.config.delayMinSec + '–' + autoHealth.config.delayMaxSec + 's between groups, max ' + autoHealth.config.maxGroupsPerRun + ' per run.');
+    } else {
+      setAutoStatus('Auto-poster ready — posts to ticked groups with ' + autoHealth.config.delayMinSec + '–' + autoHealth.config.delayMaxSec + 's between groups, max ' + autoHealth.config.maxGroupsPerRun + ' per run.');
+    }
+    updateAutoButtons();
+  }
+
+  function applyAutoResultsToState(results) {
+    if (!Array.isArray(results) || !results.length) return { posted: 0, pending: 0, changed: false };
+    var out = U.applyAutoResults(state, results);
+    if (out.changed) {
+      state.records = out.records;
+      saveState();
+      renderQueue();
+    }
+    return out;
+  }
+
+  function fetchAutoResults() {
+    return autoFetch('/results').then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (body) {
+      if (body && Array.isArray(body.results)) applyAutoResultsToState(body.results);
+    }).catch(function () { /* helper unreachable: manual flow unaffected */ });
+  }
+
+  function refreshAutoBridge(force) {
+    var panel = document.getElementById('panel-queue');
+    if (!force && panel && panel.hidden) return Promise.resolve();
+    var now = Date.now();
+    if (!force && now - autoLastHealthAt < 5000) {
+      if (autoRunActive && !autoPollTimer) startAutoPoll();
+      return Promise.resolve();
+    }
+    autoLastHealthAt = now;
+    return autoFetch('/health').then(function (r) {
+      if (!r.ok) throw new Error('health ' + r.status);
+      return r.json();
+    }).then(function (h) {
+      autoHealth = h;
+      autoDryRun = !!(h.config && h.config.dryRun);
+      renderAutoStatus();
+      if (autoRunActive && !autoPollTimer) startAutoPoll();
+      return fetchAutoResults();
+    }).catch(function () {
+      autoHealth = null;
+      renderAutoStatus();
+    });
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolveB64, rejectB64) {
+      var reader = new FileReader();
+      reader.onload = function () { resolveB64(String(reader.result).split(',')[1] || ''); };
+      reader.onerror = function () { rejectB64(new Error('media read failed')); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function autoNoRoundGuidance() {
+    if (!U.composePostText(state.postText, state.postLink)) {
+      showToast('Add a post text or a photo/video link in Compose first.');
+      switchTab('compose');
+      if (postTextEl) postTextEl.focus();
+    } else {
+      showToast('No ticked, unmarked groups to send — tick groups in the Groups or Queue tab.');
+    }
+  }
+
+  function sendAutoRound() {
+    var round = U.buildAutoRound(state);
+    if (!round) {
+      autoNoRoundGuidance();
+      return Promise.resolve(false);
+    }
+    var big = state.media.filter(function (m) { return m.size > AUTO_MEDIA_MAX; });
+    if (big.length) {
+      var msg = 'A selected photo/video is over 25 MB — use folder mode: tap Export round file, then run the helper with --media-dir (see README).';
+      setAutoStatus(msg);
+      showToast(msg);
+      return Promise.resolve(false);
+    }
+    if (btnAutoSendEl) btnAutoSendEl.disabled = true;
+    setAutoStatus('Auto-poster: sending round…');
+    var mediaPayload = [];
+    var chain = Promise.resolve();
+    round.media.forEach(function (m) {
+      chain = chain.then(function () {
+        return mediaGet(m.uid).then(function (blob) {
+          if (!blob) throw new Error('Saved media missing on this device: ' + m.name);
+          return blobToBase64(blob).then(function (b64) {
+            mediaPayload.push({ uid: m.uid, name: m.name, kind: m.kind, mime: m.mime, size: m.size, base64: b64 });
+          });
+        });
+      });
+    });
+    return chain.then(function () {
+      var payload = { version: 1, text: round.text, link: round.link, composed: round.composed, groups: round.groups, media: mediaPayload };
+      return autoFetch('/round', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    }).then(function (r) {
+      if (r.status === 202) {
+        autoRunActive = true;
+        updateAutoButtons();
+        setAutoStatus('Auto-poster: run started…');
+        startAutoPoll();
+        return true;
+      }
+      updateAutoButtons();
+      if (r.status === 409) {
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          if (body && body.error === 'cooldown') setAutoStatus('Auto-poster cooling down — next live run in ' + (body.retryAfterSec || '') + 's.');
+          else setAutoStatus('Auto-poster: a run is already in progress.');
+          refreshAutoBridge(true);
+          return false;
+        });
+      }
+      if (r.status === 422) {
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          setAutoStatus('Auto-poster rejected the round: ' + ((body.reasons || []).join(', ') || 'invalid round'));
+          return false;
+        });
+      }
+      setAutoStatus('Auto-poster could not start the run (HTTP ' + r.status + ').');
+      return false;
+    }).catch(function (e) {
+      updateAutoButtons();
+      setAutoStatus('Auto-poster not running — start the helper on this Mac (see README), or post manually below.');
+      return false;
+    });
+  }
+
+  function startAutoPoll() {
+    stopAutoPoll();
+    autoPollTimer = setInterval(pollAutoOnce, 2000);
+  }
+
+  function stopAutoPoll() {
+    if (autoPollTimer) {
+      clearInterval(autoPollTimer);
+      autoPollTimer = null;
+    }
+  }
+
+  function pollAutoOnce() {
+    return autoFetch('/status').then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (st) {
+      if (!st) return;
+      if (st.state === 'running') {
+        var n = Math.min(st.total || 0, (st.currentIndex || 0) + 1);
+        setAutoStatus('Auto-poster: working on group ' + n + ' of ' + (st.total || 0) + '…');
+        return fetchAutoResults();
+      }
+      stopAutoPoll();
+      autoRunActive = false;
+      return autoFetch('/results').then(function (r) {
+        return r.ok ? r.json() : null;
+      }).then(function (body) {
+        var results = (body && body.results) || [];
+        applyAutoResultsToState(results);
+        var p = results.filter(function (x) { return x.outcome === 'posted'; }).length;
+        var q = results.filter(function (x) { return x.outcome === 'pending' || x.outcome === 'uncertain'; }).length;
+        var f = results.filter(function (x) { return x.outcome === 'failed'; }).length;
+        showToast((autoDryRun ? 'Test run finished — nothing was posted. ' : 'Auto-post finished. ') + 'Auto-posted ' + p + ' · needs check ' + q + ' · failed ' + f);
+        return refreshAutoBridge(true);
+      });
+    }).catch(function () { /* keep polling; next tick retries */ });
+  }
+
+  function exportAutoRound() {
+    var round = U.buildAutoRound(state);
+    if (!round) {
+      autoNoRoundGuidance();
+      return;
+    }
+    var blob = new Blob([JSON.stringify(round, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'round.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    showToast('Round file exported — run the helper with --round round.json --media-dir <folder>.');
+  }
+
+  if (btnAutoSendEl) btnAutoSendEl.addEventListener('click', function () { sendAutoRound(); });
+  if (btnAutoCancelEl) btnAutoCancelEl.addEventListener('click', function () {
+    autoFetch('/cancel', { method: 'POST' }).catch(function () {});
+    setAutoStatus('Auto-poster: stopping after the current group…');
+  });
+  if (btnAutoExportEl) btnAutoExportEl.addEventListener('click', exportAutoRound);
 
   renderFbWelcome();
 

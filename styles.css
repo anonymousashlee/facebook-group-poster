@@ -222,6 +222,8 @@ textarea { min-height: 130px; resize: vertical; }
 .queue-current .now-label { color: var(--muted); font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 .queue-current .now-name { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
 
+.auto-panel { border-top: 1px solid var(--border, #ddd); margin-top: 12px; padding-top: 10px; }
+.auto-panel .fb-result { margin-top: 0; }
 .queue-actions { display: flex; flex-direction: column; }
 .queue-actions .btn { width: 100%; }
 .status-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }

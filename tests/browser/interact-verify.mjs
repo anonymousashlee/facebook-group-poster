@@ -599,6 +599,70 @@ try {
   check('bookmarklet strips Last active suffix from group names', bmPosted && await evaluate(`(() => { const g = (document.getElementById('fake-fb-frame').contentWindow.__posted.groups || []).find(x => x.fbId === '666000'); return !!g && g.name === 'Real Six'; })()`), await evaluate(`JSON.stringify((document.getElementById('fake-fb-frame').contentWindow.__posted.groups||[]).find(x=>x.fbId==='666000')||null)`));
   check('bookmarklet always copies clipboard backup', await evaluate(`(() => { const w = document.getElementById('fake-fb-frame').contentWindow; let ids = []; try { ids = JSON.parse(w.__clip).groups.map(g => g.fbId); } catch (e) {} return ids.join(',') === '111000,222000,333000,444000,555000,666000' && w.__alertMsg.includes('Found 6 groups'); })()`));
 
+  // Auto-poster bridge client (stubbed bridge at 127.0.0.1:17654)
+  const seedAuto = async (extra) => {
+    await evaluate(`localStorage.setItem('fgp-state-v1', JSON.stringify(Object.assign({ postText:'Hello', postLink:'', fbWelcomeDismissed:true, groups:[{uid:'u1',fbId:'111',name:'Alpha',enabled:true},{uid:'u2',fbId:'222',name:'Beta',enabled:true}], records:{}, media:[] }, ${JSON.stringify(extra || {})})))`);
+    await reload();
+  };
+  const installBridgeStub = async (mode, presetResults) => evaluate(`(() => {
+    window.__bridgePosts = []; window.__bridgeStatusCalls = 0;
+    window.__bridgeResults = ${JSON.stringify(presetResults || null)};
+    window.__origFetchAuto = window.fetch.bind(window);
+    window.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      if (!u.includes('127.0.0.1:17654')) return window.__origFetchAuto(url, opts);
+      if ('${mode}' === 'offline') throw new TypeError('Failed to fetch');
+      const path = u.split('17654')[1] || '';
+      const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+      if (path.startsWith('/health')) return json({ ok:true, version:1, config:{delayMinSec:45,delayMaxSec:90,maxGroupsPerRun:5,cooldownSec:60,dryRun:true}, loggedIn:true, runActive:false, cooldownRemainingSec:0 });
+      if (path.startsWith('/round') && (opts.method || 'GET').toUpperCase() === 'POST') { window.__bridgePosts.push(JSON.parse(opts.body)); window.__bridgeResults = [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]; return json({ runId:'run-test' }, 202); }
+      if (path.startsWith('/status')) { window.__bridgeStatusCalls++; const done = window.__bridgeStatusCalls > 1; return json({ runId:'run-test', state: done ? 'done' : 'running', currentIndex:1, currentFbId:'111', total:2, message:'' }); }
+      if (path.startsWith('/results')) return json({ runId:'run-test', results: window.__bridgeResults || [] });
+      if (path.startsWith('/cancel')) return json({ ok:true });
+      return json({}, 404);
+    };
+    return true;
+  })()`);
+
+  await seedAuto();
+  await installBridgeStub('offline');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(2500);
+  check('auto-poster: offline helper shows guidance and disables Send', await evaluate(`document.getElementById('auto-status').textContent.includes('not running') && document.getElementById('btn-auto-send').disabled`), await evaluate(`document.getElementById('auto-status').textContent`));
+
+  await seedAuto({ media: [{ uid:'m9', name:'big.mov', kind:'video', mime:'video/quicktime', size:30000000 }] });
+  await installBridgeStub('online');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1500);
+  await evaluate(`document.getElementById('btn-auto-send').click()`);
+  await sleep(600);
+  check('auto-poster: oversize media blocks send with folder guidance, no POST', await evaluate(`window.__bridgePosts.length === 0 && (document.getElementById('auto-status').textContent + ' ' + document.getElementById('toast').textContent).toLowerCase().includes('folder')`), await evaluate(`document.getElementById('auto-status').textContent + '|' + document.getElementById('toast').textContent`));
+
+  await seedAuto();
+  await installBridgeStub('online');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1500);
+  check('auto-poster: online helper shows ready status', await evaluate(`document.getElementById('auto-status').textContent.includes('ready') && !document.getElementById('btn-auto-send').disabled`), await evaluate(`document.getElementById('auto-status').textContent`));
+  await evaluate(`document.getElementById('btn-auto-send').click()`);
+  let autoApplied = false;
+  for (let i = 0; i < 40 && !autoApplied; i++) {
+    autoApplied = await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.records.u1?.status === 'posted' && s.records.u2?.status === 'pending'; })()`);
+    if (!autoApplied) await sleep(500);
+  }
+  check('auto-poster: send posts round (groups in order) and applies results', autoApplied && await evaluate(`window.__bridgePosts.length === 1 && window.__bridgePosts[0].groups.map(g => g.fbId).join(',') === '111,222'`), await evaluate(`JSON.stringify(window.__bridgePosts[0]?.groups || [])`));
+  let toastDone = false;
+  for (let i = 0; i < 30 && !toastDone; i++) {
+    toastDone = await evaluate(`document.getElementById('toast').textContent.includes('nothing was posted')`);
+    if (!toastDone) await sleep(500);
+  }
+  check('auto-poster: dry-run completion toast labelled', toastDone && await evaluate(`document.getElementById('toast').textContent.includes('needs check')`), await evaluate(`document.getElementById('toast').textContent`));
+
+  await seedAuto();
+  await installBridgeStub('online', [{fbId:'111',outcome:'posted',at:'t1'},{fbId:'222',outcome:'uncertain',reason:'timeout',at:'t2'}]);
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(2500);
+  check('auto-poster: results-on-open reconciliation applies without Send', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return s.records.u1?.status === 'posted' && window.__bridgePosts.length === 0; })()`));
+
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
   results.forEach(r => console.log((r.ok ? 'PASS' : 'FAIL'), '-', r.name, r.extra ? '(' + r.extra + ')' : ''));
