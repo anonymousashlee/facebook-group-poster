@@ -103,6 +103,13 @@
       var panel = document.getElementById('panel-' + n);
       if (panel) panel.hidden = n !== name;
     });
+    // Simple UI: the Groups panel is the sync surface, shown on demand.
+    if (document.body.classList.contains('simple-ui')) {
+      document.body.classList.toggle('show-sync', name === 'groups');
+      if (typeof btnSimpleSyncEl !== 'undefined' && btnSimpleSyncEl) {
+        btnSimpleSyncEl.textContent = name === 'groups' ? 'Hide sync' : 'Sync groups';
+      }
+    }
     if (name === 'groups' && typeof renderGroups === 'function') renderGroups();
     if (name === 'queue' && typeof renderQueue === 'function') renderQueue();
     if (name === 'queue' && typeof checkSchedules === 'function') checkSchedules();
@@ -1855,6 +1862,19 @@
   }
 
   if (btnAutoSendEl) btnAutoSendEl.addEventListener('click', function () { sendAutoRound(); });
+
+  var btnSimplePostEl = document.getElementById('btn-simple-post');
+  if (btnSimplePostEl) btnSimplePostEl.addEventListener('click', function () {
+    var atEl = document.querySelector('input[name="simple-when"][value="at"]');
+    if (atEl && atEl.checked) saveScheduleFromCompose();
+    else sendAutoRound();
+  });
+
+  var btnSimpleSyncEl = document.getElementById('btn-simple-sync');
+  if (btnSimpleSyncEl) btnSimpleSyncEl.addEventListener('click', function () {
+    var on = document.body.classList.toggle('show-sync');
+    btnSimpleSyncEl.textContent = on ? 'Hide sync' : 'Sync groups';
+  });
   if (btnAutoCancelEl) btnAutoCancelEl.addEventListener('click', function () {
     autoFetch('/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function () {});
     setAutoStatus('Auto-poster: stopping after the current group…');

@@ -223,6 +223,27 @@ textarea { min-height: 130px; resize: vertical; }
 .queue-current .now-name { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
 
 .auto-panel { border-top: 1px solid var(--border, #ddd); margin-top: 12px; padding-top: 10px; }
+/* Simple one-screen interface: compose + queue stacked as one page,
+   tabs/manual controls/login card/groups panel hidden (sync on demand). */
+body.simple-ui .tab-bar { display: none !important; }
+body.simple-ui #panel-compose, body.simple-ui #panel-queue { display: block !important; }
+body.simple-ui #panel-groups { display: none !important; }
+body.simple-ui.show-sync #panel-groups { display: block !important; }
+body.simple-ui.show-sync #panel-compose, body.simple-ui.show-sync #panel-queue { display: none !important; }
+body.simple-ui #fb-welcome { display: none !important; }
+body.simple-ui #panel-queue > .queue-current,
+body.simple-ui #panel-queue > .queue-actions,
+body.simple-ui .status-actions,
+body.simple-ui #queue-timeline-note,
+body.simple-ui label[for="delay-select"],
+body.simple-ui #delay-select,
+body.simple-ui #delay-hint,
+body.simple-ui #progress-bar,
+body.simple-ui #queue-heading,
+body.simple-ui #btn-auto-send,
+body.simple-ui #btn-schedule-save { display: none !important; }
+.simple-when { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.simple-post-btn { width: 100%; padding: 14px; font-size: 1.05rem; margin: 8px 0; }
 .schedule-list { list-style: none; margin: 8px 0; padding: 0; }
 .schedule-row { border: 1px solid var(--border, #ddd); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
 .schedule-row .sch-time { font-weight: 600; }

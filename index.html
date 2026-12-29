@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="simple-ui">
 <section id="fb-welcome" class="fb-welcome" hidden aria-labelledby="fb-welcome-title">
   <h2 id="fb-welcome-title">Welcome — login with Facebook first?</h2>
   <p>Connect Facebook to sync your groups automatically, open Facebook and log in there with your ID and password, or continue manually — adding groups yourself always works.</p>
@@ -157,18 +157,24 @@
 
     <div class="auto-panel">
       <p id="auto-status" class="hint fb-result" aria-live="polite">Auto-poster: checking…</p>
+      <div class="simple-when" role="radiogroup" aria-label="When to post">
+        <label><input type="radio" name="simple-when" value="now" checked> Post now</label>
+        <label><input type="radio" name="simple-when" value="at"> Schedule at</label>
+        <label for="schedule-when">Publish at</label>
+        <input type="datetime-local" id="schedule-when">
+      </div>
+      <button type="button" id="btn-simple-post" class="btn btn-primary simple-post-btn">POST TO ALL GROUPS</button>
       <div class="queue-actions">
         <button type="button" id="btn-auto-send" class="btn btn-primary" disabled>Send to auto-poster →</button>
         <button type="button" id="btn-auto-cancel" class="btn btn-secondary" hidden>Stop run</button>
         <button type="button" id="btn-auto-export" class="btn btn-secondary">Export round file</button>
       </div>
-      <p class="hint">Desktop helper only: it can post to every ticked group in one paced run from its own Chrome window. If it is not running, post manually below.</p>
+      <p class="hint">Desktop helper only: it can post to every ticked group in one paced run from its own Chrome window. Keep this tab open for scheduled posts.</p>
+      <button type="button" id="btn-simple-sync" class="btn btn-ghost">Sync groups</button>
     </div>
 
     <div class="schedule-panel auto-panel">
       <h3>Scheduled posts</h3>
-      <label for="schedule-when">Publish at</label>
-      <input type="datetime-local" id="schedule-when">
       <button type="button" id="btn-schedule-save" class="btn btn-secondary">Save schedule</button>
       <p class="hint">Uses the current Compose post and ticked groups. Keep this tab open and the helper running — scheduled posts fire from this tab, and save as many as you like.</p>
       <p id="schedule-status" class="hint fb-result" aria-live="polite"></p>

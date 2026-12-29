@@ -839,6 +839,33 @@ try {
   await sleep(400);
   check('schedules: edit-time rejects a past time', await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules[0]?.scheduledAt === '${futureIso}' && document.getElementById('toast').textContent.includes('future')`));
 
+  // Simple one-screen interface.
+  const vis = (sel) => evaluate(`(() => { const el = document.querySelector('${sel}'); return !!(el && el.getClientRects().length > 0); })()`);
+  await seedAuto({ postText: 'Hello simple' });
+  await installBridgeStub('online');
+  await sleep(1200);
+  check('simple: one-screen visible, manual/tabbed clutter hidden', (await vis('#btn-simple-post')) && (await vis('#post-text')) && (await vis('#schedule-list')) && !(await vis('.tab-bar')) && !(await vis('#btn-copy-open')) && !(await vis('#panel-groups')) && !(await vis('#fb-welcome')));
+  await evaluate(`document.getElementById('btn-simple-post')?.click()`);
+  const simplePosted = await waitFor(`(window.__bridgePosts || []).length === 1`);
+  check('simple: big button Post-now sends via existing path', simplePosted);
+
+  await seedAuto({ postText: 'Hello simple' });
+  await installBridgeStub('online');
+  await sleep(1200);
+  await evaluate(`(() => { const el = document.querySelector('input[name="simple-when"][value="at"]'); if (el) el.checked = true; })()`);
+  await setWhen(2);
+  await evaluate(`document.getElementById('btn-simple-post')?.click()`);
+  await sleep(600);
+  check('simple: Schedule-at big button saves schedule, no POST', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (s.schedules || []).length === 1 && (window.__bridgePosts || []).length === 0; })()`));
+
+  await evaluate(`document.getElementById('btn-simple-sync')?.click()`);
+  await sleep(400);
+  const syncShown = await vis('#page-paste-box');
+  await evaluate(`document.getElementById('btn-simple-sync')?.click()`);
+  await sleep(400);
+  const syncHidden = !(await vis('#page-paste-box'));
+  check('simple: Sync toggle reveals then hides import panel', syncShown && syncHidden);
+
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
   results.forEach(r => console.log((r.ok ? 'PASS' : 'FAIL'), '-', r.name, r.extra ? '(' + r.extra + ')' : ''));
