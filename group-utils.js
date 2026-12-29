@@ -98,7 +98,8 @@
       fbAutoSync: typeof src.fbAutoSync === 'boolean' ? src.fbAutoSync : true,
       fbLastSyncAt: typeof src.fbLastSyncAt === 'string' ? src.fbLastSyncAt : '',
       pageLastSyncAt: typeof src.pageLastSyncAt === 'string' ? src.pageLastSyncAt : '',
-      fbWelcomeDismissed: src.fbWelcomeDismissed === true
+      fbWelcomeDismissed: src.fbWelcomeDismissed === true,
+      schedules: normalizeSchedules(src.schedules)
     };
   }
 
@@ -339,6 +340,107 @@
     return { records: records, posted: posted, pending: pending, changed: posted + pending > 0 };
   }
 
+  var SCHEDULE_STATUSES = ['scheduled', 'firing', 'overdue', 'done', 'failed'];
+
+  function validDateString(v) {
+    return typeof v === 'string' && v && !isNaN(Date.parse(v)) ? v : null;
+  }
+
+  function normalizeSchedules(src) {
+    var out = [];
+    if (!Array.isArray(src)) return out;
+    for (var i = 0; i < src.length && out.length < 50; i++) {
+      var r = src[i];
+      if (!isPlainObject(r)) continue;
+      if (typeof r.id !== 'string' || !r.id) continue;
+      var scheduledAt = validDateString(r.scheduledAt);
+      if (!scheduledAt) continue;
+      if (!isPlainObject(r.round) || !Array.isArray(r.round.groups)) continue;
+      var groups = [];
+      r.round.groups.forEach(function (g) {
+        if (!isPlainObject(g)) return;
+        if (typeof g.uid !== 'string' || !g.uid || typeof g.fbId !== 'string' || !g.fbId) return;
+        groups.push({
+          uid: g.uid,
+          fbId: g.fbId,
+          name: typeof g.name === 'string' && g.name ? g.name : g.fbId,
+          url: typeof g.url === 'string' && g.url ? g.url : buildGroupUrl(g.fbId)
+        });
+      });
+      if (!groups.length) continue;
+      var media = [];
+      if (Array.isArray(r.round.media)) {
+        r.round.media.forEach(function (m) {
+          if (!isPlainObject(m)) return;
+          if (typeof m.uid !== 'string' || !m.uid) return;
+          if (m.kind !== 'image' && m.kind !== 'video') return;
+          media.push({
+            uid: m.uid,
+            name: typeof m.name === 'string' && m.name ? m.name : m.uid,
+            kind: m.kind,
+            mime: typeof m.mime === 'string' && m.mime ? m.mime : (m.kind === 'image' ? 'image/jpeg' : 'video/mp4'),
+            size: typeof m.size === 'number' && isFinite(m.size) ? m.size : 0
+          });
+        });
+      }
+      var status = SCHEDULE_STATUSES.indexOf(r.status) !== -1 ? r.status : 'scheduled';
+      // A 'firing' row is from a previous page session: nothing is running
+      // now, so it returns to scheduled (remaining groups recompute, and
+      // recorded/uncertain groups are excluded at fire time).
+      if (status === 'firing') status = 'scheduled';
+      out.push({
+        id: r.id,
+        createdAt: validDateString(r.createdAt) || '',
+        scheduledAt: scheduledAt,
+        status: status,
+        failReason: typeof r.failReason === 'string' && r.failReason ? r.failReason : null,
+        finishedAt: validDateString(r.finishedAt),
+        nextChunkAt: validDateString(r.nextChunkAt),
+        round: {
+          text: typeof r.round.text === 'string' ? r.round.text : '',
+          link: typeof r.round.link === 'string' ? r.round.link : '',
+          composed: typeof r.round.composed === 'string' ? r.round.composed : '',
+          groups: groups,
+          media: media
+        }
+      });
+    }
+    return out;
+  }
+
+  function scheduleRemainingGroups(schedule, records) {
+    if (!isPlainObject(schedule) || !isPlainObject(schedule.round) || !Array.isArray(schedule.round.groups)) return [];
+    var recs = isPlainObject(records) ? records : {};
+    var out = [];
+    schedule.round.groups.forEach(function (g) {
+      if (!isPlainObject(g) || typeof g.uid !== 'string' || !g.uid || recs[g.uid]) return;
+      out.push({ uid: g.uid, fbId: g.fbId, name: g.name, url: typeof g.url === 'string' && g.url ? g.url : buildGroupUrl(g.fbId) });
+    });
+    return out;
+  }
+
+  // Heartbeat rule (spec ruling 1): rows past due whose last pre-tick
+  // heartbeat is >60s before their due time (or absent) were missed while
+  // the tab was closed/asleep -> overdue, never auto-fired late. Rows the
+  // heartbeat proves were open at due time stay scheduled for the timer.
+  function applyHeartbeatRule(schedules, lastHeartbeatMs, nowMs) {
+    var now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+    var hb = typeof lastHeartbeatMs === 'number' && isFinite(lastHeartbeatMs) ? lastHeartbeatMs : null;
+    var changed = false;
+    var out = (Array.isArray(schedules) ? schedules : []).map(function (r) {
+      var row = isPlainObject(r) ? Object.assign({}, r) : r;
+      if (!isPlainObject(row) || row.status !== 'scheduled') return row;
+      var dueMs = Date.parse(row.scheduledAt);
+      if (isNaN(dueMs) || dueMs > now) return row;
+      if (hb === null || hb < dueMs - 60000) {
+        row.status = 'overdue';
+        changed = true;
+      }
+      return row;
+    });
+    return { schedules: out, changed: changed };
+  }
+
   function createUid() {
     if (global.crypto && typeof global.crypto.randomUUID === 'function') {
       return global.crypto.randomUUID();
@@ -372,6 +474,9 @@
     progressSummary: progressSummary,
     buildAutoRound: buildAutoRound,
     applyAutoResults: applyAutoResults,
+    normalizeSchedules: normalizeSchedules,
+    scheduleRemainingGroups: scheduleRemainingGroups,
+    applyHeartbeatRule: applyHeartbeatRule,
     createUid: createUid
   };
 

@@ -297,3 +297,75 @@ test('applyAutoResults maps uncertain/pending to pending status', () => {
   assert.deepEqual(out.records.u2, {status:'pending', at:''});
   assert.equal(out.pending, 2);
 });
+
+// --- Scheduled posts (pure logic) ---
+const SCHED = (extra = {}) => Object.assign({
+  id: 'sch-1', createdAt: '2026-12-29T00:00:00.000Z', scheduledAt: '2026-12-29T10:00:00.000Z',
+  status: 'scheduled', failReason: null, finishedAt: null, nextChunkAt: null,
+  round: { text: 'Hi', link: '', composed: 'Hi',
+    groups: [{uid:'u1',fbId:'111',name:'A',url:'https://www.facebook.com/groups/111/'},{uid:'u2',fbId:'222',name:'B',url:'https://www.facebook.com/groups/222/'}],
+    media: [{uid:'m1',name:'p.jpg',kind:'image',mime:'image/jpeg',size:10}] },
+}, extra);
+
+test('normalizeState carries valid schedules and drops malformed rows', () => {
+  const s = U.normalizeState({ schedules: [
+    SCHED(),
+    { scheduledAt: '2026-12-29T10:00:00.000Z', round: { groups: [] } }, // no id
+    { id: 'x2', round: { groups: [] } }, // no scheduledAt
+    { id: 'x3', scheduledAt: 'not-a-date', round: { groups: [] } }, // bad date
+    { id: 'x4', scheduledAt: '2026-12-29T10:00:00.000Z', round: { groups: [] } }, // empty groups
+    'garbage', null,
+  ] });
+  assert.equal(s.schedules.length, 1);
+  assert.equal(s.schedules[0].id, 'sch-1');
+  assert.deepEqual(s.schedules[0].round.groups.map(g => g.fbId), ['111', '222']);
+  assert.equal(s.schedules[0].nextChunkAt, null);
+  assert.equal(s.schedules[0].failReason, null);
+});
+
+test('normalizeSchedules: firing from a previous session returns to scheduled; unknown status defaults', () => {
+  const out = U.normalizeSchedules([
+    SCHED({ id: 'a', status: 'firing' }),
+    SCHED({ id: 'b', status: 'bogus' }),
+    SCHED({ id: 'c', status: 'done', finishedAt: '2026-12-29T11:00:00.000Z' }),
+  ]);
+  assert.deepEqual(out.map(x => x.status), ['scheduled', 'scheduled', 'done']);
+  assert.equal(out[2].finishedAt, '2026-12-29T11:00:00.000Z');
+});
+
+test('normalizeSchedules caps at 50 rows', () => {
+  const rows = Array.from({ length: 55 }, (_, i) => SCHED({ id: 's' + i }));
+  assert.equal(U.normalizeSchedules(rows).length, 50);
+});
+
+test('scheduleRemainingGroups excludes recorded groups (posted/pending), keeps unmarked', () => {
+  const sch = U.normalizeSchedules([SCHED()])[0];
+  assert.deepEqual(U.scheduleRemainingGroups(sch, {}).map(g => g.fbId), ['111', '222']);
+  assert.deepEqual(U.scheduleRemainingGroups(sch, { u1: { status: 'posted', at: 't' } }).map(g => g.fbId), ['222']);
+  assert.deepEqual(U.scheduleRemainingGroups(sch, { u1: { status: 'pending', at: 't' }, u2: { status: 'skipped', at: 't' } }), []);
+  assert.deepEqual(U.scheduleRemainingGroups(null, {}), []);
+  assert.deepEqual(U.scheduleRemainingGroups(sch, null).map(g => g.fbId), ['111', '222']);
+});
+
+test('applyHeartbeatRule: open-at-due stays scheduled, closed-through-due becomes overdue', () => {
+  const due = Date.parse('2026-12-29T10:00:00.000Z');
+  const past = [SCHED()];
+  // Heartbeat 30s before due -> tab was open at due time -> stays scheduled.
+  let out = U.applyHeartbeatRule(past, due - 30000, due + 60000);
+  assert.equal(out.schedules[0].status, 'scheduled');
+  assert.equal(out.changed, false);
+  // Heartbeat 10min before due (tab closed/asleep through due) -> overdue.
+  out = U.applyHeartbeatRule(past, due - 600000, due + 60000);
+  assert.equal(out.schedules[0].status, 'overdue');
+  assert.equal(out.changed, true);
+  // No heartbeat at all -> overdue.
+  out = U.applyHeartbeatRule(past, null, due + 60000);
+  assert.equal(out.schedules[0].status, 'overdue');
+  // Future row untouched even with no heartbeat.
+  out = U.applyHeartbeatRule(past, null, due - 60000);
+  assert.equal(out.schedules[0].status, 'scheduled');
+  assert.equal(out.changed, false);
+  // Done rows untouched.
+  out = U.applyHeartbeatRule([SCHED({ status: 'done' })], null, due + 60000);
+  assert.equal(out.schedules[0].status, 'done');
+});
