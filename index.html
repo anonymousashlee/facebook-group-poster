@@ -165,6 +165,17 @@
       <p class="hint">Desktop helper only: it can post to every ticked group in one paced run from its own Chrome window. If it is not running, post manually below.</p>
     </div>
 
+    <div class="schedule-panel auto-panel">
+      <h3>Scheduled posts</h3>
+      <label for="schedule-when">Publish at</label>
+      <input type="datetime-local" id="schedule-when">
+      <button type="button" id="btn-schedule-save" class="btn btn-secondary">Save schedule</button>
+      <p class="hint">Uses the current Compose post and ticked groups. Keep this tab open and the helper running — scheduled posts fire from this tab, and save as many as you like.</p>
+      <p id="schedule-status" class="hint fb-result" aria-live="polite"></p>
+      <ul id="schedule-list" class="schedule-list"></ul>
+      <p id="schedule-empty" class="hint">No saved schedules yet.</p>
+    </div>
+
     <div class="status-actions" aria-label="Mark this group">
       <button type="button" id="btn-posted" class="btn btn-posted">✓ Posted</button>
       <button type="button" id="btn-pending" class="btn btn-pending">Pending approval</button>

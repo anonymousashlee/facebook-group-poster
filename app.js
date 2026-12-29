@@ -606,6 +606,7 @@
       });
     }
     renderComposeGroupsLink();
+    if (typeof renderSchedules === 'function') renderSchedules();
     if (typeof refreshAutoBridge === 'function') refreshAutoBridge(false);
   }
 
@@ -732,8 +733,12 @@
 
   if (btnResetRoundEl) {
     btnResetRoundEl.addEventListener('click', function () {
-      if (!window.confirm('Clear all Posted / Pending / Skipped marks and start the round again?')) return;
+      var schCount = (state.schedules || []).length;
+      var resetMsg = 'Clear all Posted / Pending / Skipped marks and start the round again?'
+        + (schCount > 0 ? ' This also removes ' + schCount + ' saved schedule(s).' : '');
+      if (!window.confirm(resetMsg)) return;
       state.records = {};
+      state.schedules = [];
       var savedReset = saveState();
       stopDelayHint();
       if (delayHintEl) delayHintEl.textContent = '';
@@ -1827,6 +1832,204 @@
     setAutoStatus('Auto-poster: stopping after the current group…');
   });
   if (btnAutoExportEl) btnAutoExportEl.addEventListener('click', exportAutoRound);
+
+  // --- Scheduled posts (app-owned; firing engine below in Task 4 wires
+  // checkSchedules — declared there, hoisted for Post-now taps here) ---
+  var scheduleWhenEl = document.getElementById('schedule-when');
+  var btnScheduleSaveEl = document.getElementById('btn-schedule-save');
+  var scheduleListEl = document.getElementById('schedule-list');
+  var scheduleEmptyEl = document.getElementById('schedule-empty');
+  var scheduleStatusEl = document.getElementById('schedule-status');
+  var editingScheduleId = null;
+
+  function setScheduleStatus(text) {
+    if (scheduleStatusEl) scheduleStatusEl.textContent = text || '';
+  }
+
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
+  function toLocalInputValue(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function fromLocalInputValue(v) {
+    if (!v) return null;
+    var t = Date.parse(v);
+    return isNaN(t) ? null : new Date(t).toISOString();
+  }
+
+  function scheduleStatusLabel(sch) {
+    if (sch.status === 'firing') return 'Posting…';
+    if (sch.status === 'overdue') return 'Overdue — its time passed while this tab was closed. Post now or pick a new time.';
+    if (sch.status === 'done') return 'Done' + (sch.finishedAt ? ' · ' + new Date(sch.finishedAt).toLocaleString() : '');
+    if (sch.status === 'failed') return 'Failed — ' + (sch.failReason || 'unknown reason');
+    return 'Scheduled';
+  }
+
+  function renderSchedules() {
+    if (!scheduleListEl) return;
+    var schedules = Array.isArray(state.schedules) ? state.schedules : [];
+    scheduleListEl.innerHTML = '';
+    if (scheduleEmptyEl) scheduleEmptyEl.hidden = schedules.length > 0;
+    schedules.forEach(function (sch) {
+      var row = document.createElement('li');
+      row.className = 'schedule-row';
+      row.setAttribute('data-sch-row', sch.id);
+
+      if (editingScheduleId === sch.id) {
+        var input = document.createElement('input');
+        input.type = 'datetime-local';
+        input.className = 'sch-edit-input';
+        input.value = toLocalInputValue(sch.scheduledAt);
+        input.setAttribute('aria-label', 'New publish time');
+        row.appendChild(input);
+      } else {
+        var timeEl = document.createElement('div');
+        timeEl.className = 'sch-time';
+        timeEl.textContent = new Date(sch.scheduledAt).toLocaleString();
+        row.appendChild(timeEl);
+      }
+
+      var meta = document.createElement('div');
+      meta.className = 'sch-meta';
+      var preview = String((sch.round && sch.round.composed) || '').split('\n')[0].slice(0, 60);
+      var mediaNote = (sch.round && sch.round.media && sch.round.media.length)
+        ? ' · ' + sch.round.media.map(function (m) { return m.name; }).join(', ')
+        : '';
+      meta.textContent = (sch.round ? sch.round.groups.length : 0) + ' groups · ' + preview + mediaNote;
+      row.appendChild(meta);
+
+      var statusEl = document.createElement('div');
+      statusEl.className = 'sch-status';
+      statusEl.textContent = scheduleStatusLabel(sch);
+      row.appendChild(statusEl);
+
+      var actions = document.createElement('div');
+      actions.className = 'sch-actions';
+      function addBtn(action, label) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-secondary';
+        b.setAttribute('data-sch-action', action);
+        b.setAttribute('data-sch-id', sch.id);
+        b.textContent = label;
+        actions.appendChild(b);
+      }
+      if (editingScheduleId === sch.id) {
+        addBtn('save-edit', 'Save time');
+        addBtn('cancel-edit', 'Cancel edit');
+      } else if (sch.status === 'scheduled' || sch.status === 'overdue') {
+        addBtn('post-now', 'Post now');
+        addBtn('edit', 'Edit time');
+        addBtn('cancel', 'Cancel');
+      } else if (sch.status === 'failed') {
+        addBtn('post-now', 'Post now');
+        addBtn('delete', 'Delete');
+      } else if (sch.status === 'done') {
+        addBtn('delete', 'Delete');
+      }
+      row.appendChild(actions);
+      scheduleListEl.appendChild(row);
+    });
+  }
+
+  function findSchedule(id) {
+    return (state.schedules || []).filter(function (s) { return s.id === id; })[0] || null;
+  }
+
+  function saveSchedules() {
+    // normalizeSchedules maps 'firing' -> 'scheduled' (previous-session
+    // semantics); preserve a live in-memory firing row across the normalize.
+    var firingIds = {};
+    (state.schedules || []).forEach(function (s) { if (s.status === 'firing') firingIds[s.id] = true; });
+    state.schedules = U.normalizeSchedules(state.schedules || []);
+    state.schedules.forEach(function (s) { if (firingIds[s.id]) s.status = 'firing'; });
+    saveState();
+    renderSchedules();
+  }
+
+  function saveScheduleFromCompose() {
+    var round = U.buildAutoRound(state);
+    if (!round) { autoNoRoundGuidance(); return; }
+    var big = state.media.filter(function (m) { return m.size > AUTO_MEDIA_MAX; });
+    if (big.length) {
+      var msg = 'A selected photo/video is over 25 MB — use folder mode: tap Export round file, then run the helper with --media-dir (see README).';
+      setScheduleStatus(msg);
+      showToast(msg);
+      return;
+    }
+    var whenIso = fromLocalInputValue(scheduleWhenEl ? scheduleWhenEl.value : '');
+    if (!whenIso || Date.parse(whenIso) <= Date.now() - 60000) {
+      showToast('Pick a future publish time for this schedule.');
+      if (scheduleWhenEl) scheduleWhenEl.focus();
+      return;
+    }
+    if ((state.schedules || []).length >= 50) {
+      showToast('Maximum 50 saved schedules — delete one first.');
+      return;
+    }
+    var sch = {
+      id: 'sch-' + U.createUid(),
+      createdAt: new Date().toISOString(),
+      scheduledAt: whenIso,
+      status: 'scheduled',
+      failReason: null,
+      finishedAt: null,
+      nextChunkAt: null,
+      round: { text: round.text, link: round.link, composed: round.composed, groups: round.groups, media: round.media }
+    };
+    state.schedules = (state.schedules || []).concat([sch]);
+    saveSchedules();
+    setScheduleStatus('Saved — publishes ' + new Date(whenIso).toLocaleString() + ' to ' + round.groups.length + ' groups. Keep this tab open.');
+    showToast('Schedule saved for ' + new Date(whenIso).toLocaleString() + '.');
+  }
+
+  if (btnScheduleSaveEl) btnScheduleSaveEl.addEventListener('click', saveScheduleFromCompose);
+
+  if (scheduleListEl) scheduleListEl.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-sch-action]') : null;
+    if (!btn) return;
+    var action = btn.getAttribute('data-sch-action');
+    var id = btn.getAttribute('data-sch-id');
+    var sch = findSchedule(id);
+    if (!sch) return;
+    if (action === 'post-now') {
+      sch.scheduledAt = new Date().toISOString();
+      sch.status = 'scheduled';
+      sch.failReason = null;
+      saveState();
+      renderSchedules();
+      if (typeof checkSchedules === 'function') checkSchedules();
+    } else if (action === 'edit') {
+      editingScheduleId = id;
+      renderSchedules();
+      var inp = scheduleListEl.querySelector('.sch-edit-input');
+      if (inp) inp.focus();
+    } else if (action === 'cancel-edit') {
+      editingScheduleId = null;
+      renderSchedules();
+    } else if (action === 'save-edit') {
+      var row = btn.closest('[data-sch-row]') || scheduleListEl;
+      var editInput = row.querySelector('.sch-edit-input');
+      var iso = fromLocalInputValue(editInput ? editInput.value : '');
+      if (!iso) { showToast('Pick a valid publish time.'); return; }
+      sch.scheduledAt = iso;
+      sch.status = 'scheduled';
+      sch.failReason = null;
+      sch.nextChunkAt = null;
+      editingScheduleId = null;
+      saveState();
+      renderSchedules();
+    } else if (action === 'cancel' || action === 'delete') {
+      state.schedules = (state.schedules || []).filter(function (s) { return s.id !== id; });
+      if (editingScheduleId === id) editingScheduleId = null;
+      saveState();
+      renderSchedules();
+      showToast('Schedule removed.');
+    }
+  });
 
   renderFbWelcome();
 

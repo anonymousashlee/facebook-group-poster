@@ -690,6 +690,42 @@ try {
   }
   check('auto-poster: reopened tab adopts active run and surfaces abort reason', adoptOk && await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).records.u1?.status === 'posted'`), await evaluate(`document.getElementById('toast').textContent`));
 
+  // Scheduled posts: save -> persist across reload -> edit time -> cancel; reset cancels schedules.
+  const setWhen = async (offsetMin) => evaluate(`(() => { const d = new Date(Date.now() + ${offsetMin} * 60000); const p = (n) => String(n).padStart(2, '0'); const el = document.getElementById('schedule-when'); if (el) el.value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); return el ? el.value : ''; })()`);
+  await seedAuto();
+  await installBridgeStub('online');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1500);
+  await setWhen(2);
+  await evaluate(`document.getElementById('btn-schedule-save')?.click()`);
+  await sleep(500);
+  const schSaved = await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); const list = document.getElementById('schedule-list'); return !!(s.schedules && s.schedules.length === 1 && list && list.textContent.includes('2 groups') && list.querySelector('[data-sch-action="post-now"]') && list.querySelector('[data-sch-action="edit"]') && list.querySelector('[data-sch-action="cancel"]')); })()`);
+  check('schedules: save snapshots round and renders row with actions', schSaved, await evaluate(`document.getElementById('schedule-list')?.textContent || ''`));
+  await reload();
+  await installBridgeStub('online');
+  await evaluate(`document.querySelector('[data-tab="queue"]').click()`);
+  await sleep(1200);
+  check('schedules: saved schedule persists across reload', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return !!(s.schedules && s.schedules.length === 1); })()`));
+  const beforeEdit = await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules?.[0]?.scheduledAt || ''`);
+  await evaluate(`document.querySelector('[data-sch-action="edit"]')?.click()`);
+  await sleep(300);
+  await evaluate(`(() => { const d = new Date(Date.now() + 5 * 60000); const p = (n) => String(n).padStart(2, '0'); const el = document.querySelector('.sch-edit-input'); if (el) el.value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); })()`);
+  await evaluate(`document.querySelector('[data-sch-action="save-edit"]')?.click()`);
+  await sleep(400);
+  const afterEdit = await evaluate(`JSON.parse(localStorage.getItem('fgp-state-v1')).schedules?.[0]?.scheduledAt || ''`);
+  check('schedules: edit time updates scheduledAt', !!afterEdit && afterEdit > beforeEdit, beforeEdit + ' -> ' + afterEdit);
+  await evaluate(`document.querySelector('[data-sch-action="cancel"]')?.click()`);
+  await sleep(400);
+  check('schedules: cancel removes the row', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return !s.schedules || s.schedules.length === 0; })()`));
+  // Reset cancels schedules (with count in the confirm text).
+  await setWhen(3);
+  await evaluate(`document.getElementById('btn-schedule-save')?.click()`);
+  await sleep(400);
+  await evaluate(`window.__confirmMsg = ''; window.confirm = (m) => { window.__confirmMsg = m; return true; }`);
+  await evaluate(`document.getElementById('btn-reset-round')?.click()`);
+  await sleep(400);
+  check('schedules: start-new-round cancels schedules and says so', await evaluate(`(() => { const s = JSON.parse(localStorage.getItem('fgp-state-v1')); return (!s.schedules || s.schedules.length === 0) && /schedule/i.test(window.__confirmMsg || ''); })()`), await evaluate(`window.__confirmMsg || ''`));
+
   check('no JS exceptions during interactions', exceptions.length === 0, exceptions.join(' | '));
 
   results.forEach(r => console.log((r.ok ? 'PASS' : 'FAIL'), '-', r.name, r.extra ? '(' + r.extra + ')' : ''));
