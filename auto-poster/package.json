@@ -7,7 +7,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "start": "node src/main.js",
+    "run": "node src/cli.js"
   },
   "dependencies": {
     "playwright": "^1.49.0"

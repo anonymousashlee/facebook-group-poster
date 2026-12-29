@@ -208,7 +208,16 @@ export function createBridge({ config = loadConfig(), store, sessionFactory, run
         if (!round.composed || !String(round.composed).trim()) {
           round.composed = [round.text, round.link].filter((x) => typeof x === 'string' && x.trim()).join('\n');
         }
-        const runId = await startRun(round);
+        let runId;
+        try {
+          runId = await startRun(round);
+        } catch (e) {
+          if (e && (e.code === 'media-too-large' || e.code === 'media-missing')) {
+            sendJson(res, 422, { error: 'validation', reasons: [e.code] });
+            return;
+          }
+          throw e;
+        }
         sendJson(res, 202, { runId });
         return;
       }
